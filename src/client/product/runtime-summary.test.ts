@@ -5,6 +5,7 @@ import {
   endpointRuntime,
   groupExecutionLabel,
   groupRuntimeStatus,
+  needsConfiguration,
   runtimeSummary,
   worktreeRuntimeReasons,
 } from "./runtime-summary";
@@ -197,4 +198,19 @@ test("intentional shutdown suppresses transient route warnings only while the co
   const tree = { ...worktree, appGroups: [service] };
   expect(worktreeRuntimeReasons(tree, () => "Stopping")).toEqual([]);
   expect(worktreeRuntimeReasons(tree)).toContain("Chat: Route unavailable");
+});
+
+test("endpoint profile failures open configuration even for trusted worktrees", () => {
+  expect(needsConfiguration(worktree)).toBe(false);
+  expect(
+    needsConfiguration({
+      ...worktree,
+      endpointProfile: {
+        changeBlocked: false,
+        choices: [],
+        error: "Unknown profile",
+        id: "missing",
+      },
+    })
+  ).toBe(true);
 });

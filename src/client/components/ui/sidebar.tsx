@@ -185,7 +185,7 @@ const Sidebar = ({
         <SheetContent
           initialFocus={() =>
             document.querySelector<HTMLButtonElement>(
-              '[data-mobile="true"] [data-slot="button"][aria-label="Close navigation"]'
+              '[data-mobile="true"] button[aria-label="Close navigation"]'
             )
           }
           onKeyDownCapture={(event) => {

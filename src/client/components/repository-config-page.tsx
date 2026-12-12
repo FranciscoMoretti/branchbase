@@ -165,7 +165,7 @@ export const RepositoryConfigPage = ({
             >
               <strong>Configuration needs attention</strong>
               <ul>
-                {validationMessage.split("\n").map((line) => (
+                {[...new Set(validationMessage.split("\n"))].map((line) => (
                   <li key={line}>{line}</li>
                 ))}
               </ul>

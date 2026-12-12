@@ -50,8 +50,9 @@ export const useWorktreeListFocus = (
 
   const trackBlur = (event: FocusEvent<HTMLDivElement>) => {
     if (
-      event.relatedTarget &&
-      !event.currentTarget.contains(event.relatedTarget)
+      event.relatedTarget
+        ? !event.currentTarget.contains(event.relatedTarget)
+        : event.target.isConnected
     ) {
       focused.current = null;
     }

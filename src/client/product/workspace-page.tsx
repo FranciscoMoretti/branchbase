@@ -228,7 +228,6 @@ const WorktreeProfiles = ({
     item.apps.some((app) => app.ownership === "foreign")
   );
   const revealPorts = occupied || recoveryLink || Boolean(profile?.error);
-  const [portsOpen, setPortsOpen] = useState(revealPorts);
   return (
     <>
       <div className="effective-config">
@@ -254,8 +253,7 @@ const WorktreeProfiles = ({
           selected.endpointProfile.id !== null) && (
           <Disclosure
             className="config-section"
-            open={portsOpen}
-            onOpenChange={setPortsOpen}
+            open={revealPorts}
             summary={`Local ports · ${profileName}`}
           >
             <WorktreeEndpointProfile

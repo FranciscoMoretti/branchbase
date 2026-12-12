@@ -3104,8 +3104,9 @@ html {
   overflow-wrap: anywhere;
   min-width: 0;
 }
-.product-content:focus {
-  outline: none;
+.product-content:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
 }
 .product-content [data-slot="empty"] {
   min-height: 200px;

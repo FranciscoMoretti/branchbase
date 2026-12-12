@@ -45,27 +45,17 @@ import {
   Search,
   Status,
 } from "./primitives";
-import { projectIsActive, selectProjects } from "./project-list";
+import {
+  projectDiskUsage,
+  projectIsActive,
+  selectProjects,
+} from "./project-list";
 import type { ProjectFilter } from "./project-list";
 import { runtimeCounts } from "./runtime-counts";
-import { worktreeNeedsAttention } from "./runtime-summary";
+import { needsConfiguration, worktreeNeedsAttention } from "./runtime-summary";
 
 export { projectIsActive } from "./project-list";
 
-const attentionHref = (
-  repo: string,
-  worktree: {
-    id: string;
-    primaryAppGroup: string;
-    configuration: { trusted: boolean };
-  }
-): string =>
-  hrefFor({
-    group: worktree.primaryAppGroup,
-    panel: worktree.configuration.trusted ? "logs" : "configuration",
-    repo,
-    worktree: worktree.id,
-  });
 const projectStateLabel = (project: ProjectOverview) => {
   if (projectIsActive(project)) {
     return project.workspace?.globalRunningCount
@@ -90,7 +80,12 @@ const attentionNotice = (
   }
   if (warning) {
     return {
-      href: attentionHref(project.path, warning),
+      href: hrefFor({
+        group: warning.primaryAppGroup,
+        panel: needsConfiguration(warning) ? "configuration" : "logs",
+        repo: project.path,
+        worktree: warning.id,
+      }),
       label: warning.configuration.trusted
         ? `Needs attention · ${warning.branch}`
         : "Review commands",
@@ -160,7 +155,7 @@ const projectRow = (
         </DropdownMenu>
       </div>
     ),
-    disk: project.disk ?? workspace?.disk ?? project.observation?.disk,
+    disk: projectDiskUsage(project),
     id: project.path,
     links: (
       <div className="product-project-summary">
@@ -302,7 +297,7 @@ const ProjectDialog = ({
         {dialog === "details" && (
           <div className="product-settings-panel">
             <div className="product-actions">
-              <DiskUsageMetric usage={project.disk} aggregate />
+              <DiskUsageMetric usage={projectDiskUsage(project)} aggregate />
               <ResourceUsage usage={projectResources(project)} />
             </div>
             <div className="product-setting-row">

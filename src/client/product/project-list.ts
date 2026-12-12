@@ -1,6 +1,9 @@
 import type { ProjectOverview } from "../../project/catalog-contract";
 import { worktreeNeedsAttention } from "./runtime-summary";
 
+export const projectDiskUsage = (project: ProjectOverview) =>
+  project.disk ?? project.workspace?.disk ?? project.observation?.disk;
+
 export const projectIsActive = (project: ProjectOverview): boolean =>
   (project.workspace?.globalRunningCount ?? 0) > 0 ||
   Boolean(

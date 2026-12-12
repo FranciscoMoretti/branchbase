@@ -6,7 +6,11 @@ import type { WorktreeSnapshot } from "../../project/worktree-status-contract";
 import { QueryContent } from "./async-state";
 import { hrefFor, useActivity } from "./data";
 import { Blank } from "./primitives";
-import { runtimeSummary, worktreeNeedsAttention } from "./runtime-summary";
+import {
+  needsConfiguration,
+  runtimeSummary,
+  worktreeNeedsAttention,
+} from "./runtime-summary";
 
 export { worktreeNeedsAttention } from "./runtime-summary";
 
@@ -83,12 +87,9 @@ export const OverviewAttention = ({
             href={hrefFor(
               worktree.appGroups.length
                 ? {
-                    panel:
-                      worktree.configuration.error ||
-                      !worktree.configuration.trusted ||
-                      worktree.endpointProfile?.error
-                        ? "configuration"
-                        : "logs",
+                    panel: needsConfiguration(worktree)
+                      ? "configuration"
+                      : "logs",
                     repo: repoPath,
                     worktree: worktree.id,
                   }

@@ -195,11 +195,14 @@ export const selectedAppGroup = (
       ) ??
       worktree?.appGroups[0]);
 
-export const worktreeNeedsAttention = (worktree: WorktreeSnapshot): boolean =>
+export const needsConfiguration = (worktree: WorktreeSnapshot): boolean =>
   Boolean(
     worktree.configuration.error ||
     !worktree.configuration.trusted ||
-    worktree.endpointProfile?.error ||
-    worktree.setupState === "failed" ||
-    runtimeSummary(worktree).value === "partial"
+    worktree.endpointProfile?.error
   );
+
+export const worktreeNeedsAttention = (worktree: WorktreeSnapshot): boolean =>
+  needsConfiguration(worktree) ||
+  worktree.setupState === "failed" ||
+  runtimeSummary(worktree).value === "partial";
