@@ -70,7 +70,9 @@ const pageContent = ({
   location,
   observation,
   project,
+  status,
 }: {
+  status?: ProjectStatus;
   location: ProductLocation;
   observation: Observation | undefined;
   project: ProjectOverview | undefined;
@@ -85,6 +87,8 @@ const pageContent = ({
     return (
       <ObservedProjectPage
         data={observation}
+        invalidConfiguration={status?.configuration.state === "invalid"}
+        notice={status && <CleanupAppGroups status={status} />}
         key={observation.repoPath}
         location={location}
         project={project}
@@ -109,7 +113,17 @@ const statusObservation = (
         }),
         configured: Boolean(status.workspace),
         disk: status.disk,
-        warning: status.issues.map((issue) => issue.message).join("; ") || null,
+        warning:
+          status.issues
+            .filter(
+              (issue) =>
+                !(
+                  status.configuration.state === "invalid" &&
+                  issue.area === "configuration"
+                )
+            )
+            .map((issue) => issue.message)
+            .join("; ") || null,
       }
     : undefined;
 
@@ -253,7 +267,12 @@ export const ProductApp = () => {
       }
       const anchor =
         event.target instanceof Element ? event.target.closest("a") : null;
-      if (!anchor || anchor.target || anchor.hasAttribute("download")) {
+      if (
+        !anchor ||
+        anchor.target ||
+        anchor.hasAttribute("download") ||
+        anchor.getAttribute("href")?.startsWith("#")
+      ) {
         return;
       }
       const url = new URL(anchor.href, window.location.href);
@@ -347,6 +366,7 @@ export const ProductApp = () => {
       location,
       observation: observation.data,
       project,
+      status: status.data,
     }) ??
     (workspace.data ? (
       <WorkspacePage
@@ -392,7 +412,6 @@ export const ProductApp = () => {
             query={projectQuery}
             resetKey={`${location.repo}:${observation.data?.configured ? "workspace" : "observation"}`}
           >
-            {status.data ? <CleanupAppGroups status={status.data} /> : null}
             {content}
           </QueryContent>
         ) : (

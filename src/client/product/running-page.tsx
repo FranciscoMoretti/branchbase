@@ -73,17 +73,21 @@ export const RunningPage = ({
         <dl className="product-overview-summary product-runtime-summary">
           <div>
             <dt>Managed app groups</dt>
-            <dd>{counts.managedGroups}</dd>
-            <p className="product-muted">
-              Start, stop, and inspect logs in BranchBase.
-            </p>
+            <dd>
+              {counts.managedGroups}
+              <p className="product-muted">
+                Control these apps and read their logs here.
+              </p>
+            </dd>
           </div>
           <div>
             <dt>Detected services</dt>
-            <dd>{counts.detectedServices}</dd>
-            <p className="product-muted">
-              Started elsewhere; controlled by their launcher.
-            </p>
+            <dd>
+              {counts.detectedServices}
+              <p className="product-muted">
+                Use their original launcher to stop them.
+              </p>
+            </dd>
           </div>
         </dl>
         <div className="product-running-projects">

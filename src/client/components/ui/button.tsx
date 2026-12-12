@@ -48,6 +48,7 @@ const Button = ({
   <ButtonPrimitive
     className={cn(buttonVariants({ className, size, variant }))}
     data-slot="button"
+    data-size={size}
     {...props}
   />
 );

@@ -6,16 +6,9 @@ import type { WorktreeSnapshot } from "../../project/worktree-status-contract";
 import { QueryContent } from "./async-state";
 import { hrefFor, useActivity } from "./data";
 import { Blank } from "./primitives";
-import { runtimeSummary } from "./runtime-summary";
+import { runtimeSummary, worktreeNeedsAttention } from "./runtime-summary";
 
-export const worktreeNeedsAttention = (worktree: WorktreeSnapshot): boolean =>
-  Boolean(
-    worktree.configuration.error ||
-    !worktree.configuration.trusted ||
-    worktree.endpointProfile?.error ||
-    worktree.setupState === "failed" ||
-    runtimeSummary(worktree).value === "partial"
-  );
+export { worktreeNeedsAttention } from "./runtime-summary";
 
 export const overviewWorktrees = (worktrees: WorktreeSnapshot[]) =>
   worktrees
@@ -66,14 +59,19 @@ export const OverviewAttention = ({
   worktrees: WorktreeSnapshot[];
   repoPath: string;
 }) => {
-  const attention = worktrees.filter(worktreeNeedsAttention);
+  const active = new Set(overviewWorktrees(worktrees).map((tree) => tree.id));
+  const attention = worktrees.filter(
+    (tree) => !active.has(tree.id) && worktreeNeedsAttention(tree)
+  );
   if (!attention.length) {
     return null;
   }
   return (
     <section className="mb-8" aria-label="Worktrees needing attention">
       <OverviewSectionHeading
-        title={`Needs attention · ${attention.length}`}
+        title={
+          active.size ? "Other worktrees needing attention" : "Needs attention"
+        }
         href={hrefFor({ repo: repoPath, view: "worktrees" })}
         linkLabel="All worktrees"
       />
@@ -84,7 +82,16 @@ export const OverviewAttention = ({
             className="hover:bg-muted/40 flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm"
             href={hrefFor(
               worktree.appGroups.length
-                ? { repo: repoPath, worktree: worktree.id }
+                ? {
+                    panel:
+                      worktree.configuration.error ||
+                      !worktree.configuration.trusted ||
+                      worktree.endpointProfile?.error
+                        ? "configuration"
+                        : "logs",
+                    repo: repoPath,
+                    worktree: worktree.id,
+                  }
                 : { repo: repoPath, view: "settings" }
             )}
           >
@@ -103,7 +110,7 @@ export const OverviewAttention = ({
 
 export const RecentActivity = ({ repoPath }: { repoPath: string }) => {
   const activity = useActivity(repoPath);
-  const events = (activity.data ?? []).slice(0, 5);
+  const events = (activity.data ?? []).slice(0, 4);
   return (
     <section className="mt-8" aria-label="Recent activity">
       <OverviewSectionHeading
@@ -121,7 +128,16 @@ export const RecentActivity = ({ repoPath }: { repoPath: string }) => {
             <a
               key={event.id}
               className="hover:bg-muted/40 flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm"
-              href={hrefFor({ repo: repoPath, view: "activity" })}
+              href={hrefFor(
+                event.worktreeId
+                  ? {
+                      group: event.groupId,
+                      panel: "activity",
+                      repo: repoPath,
+                      worktree: event.worktreeId,
+                    }
+                  : { repo: repoPath, view: "activity" }
+              )}
             >
               <div className="min-w-0 flex-1">
                 <p className="break-words">{event.message}</p>

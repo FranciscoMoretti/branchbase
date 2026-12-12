@@ -5,6 +5,7 @@ import { appGroupStatus } from "../../app-group/status";
 import type { WorkspaceSnapshot } from "../../project/worktree-status-contract";
 import { Button } from "../components/ui/button";
 import { useCommand } from "../mutations";
+import { hrefFor } from "./data";
 import { GroupToggle } from "./environment-list";
 import type { GroupControls } from "./environment-list";
 import { ManagedResourceCatalog } from "./managed-resource-catalog";
@@ -29,6 +30,40 @@ const ResourceIssues = ({ issues }: { issues?: string[] }) =>
       title="Resource unavailable"
     />
   ));
+
+const EmptyConnections = ({
+  search,
+  repoPath,
+}: {
+  search: string;
+  repoPath: string;
+}) => (
+  <Blank
+    description={
+      search
+        ? "Try another resource or instance name."
+        : "Set an app group's category to infrastructure in project configuration to show its connections here."
+    }
+    title={
+      search
+        ? "No matching project connections"
+        : "No project infrastructure connections"
+    }
+  >
+    {!search && (
+      <a
+        className="product-link"
+        href={hrefFor({
+          repo: repoPath,
+          section: "configuration",
+          view: "settings",
+        })}
+      >
+        Open project configuration
+      </a>
+    )}
+  </Blank>
+);
 
 export const InfrastructurePage = ({
   data,
@@ -96,20 +131,17 @@ export const InfrastructurePage = ({
   );
   return (
     <>
-      <PageHeading
-        description="Inspect this project’s connections or manage shared resources on this machine."
-        title="Infrastructure"
-      />
+      <PageHeading title="Infrastructure" />
       <div>
         <h2>Project connections</h2>
         <p className="product-muted">
-          Selected infrastructure for {data.repoName}. Applications start and
-          stop independently.
+          Databases and other services used by {data.repoName} worktrees.
         </p>
       </div>
       {data.projectDefaultConfig.profiles ? null : (
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="mt-3 flex flex-wrap items-center gap-3">
           <Button
+            variant="outline"
             disabled={enable.isPending}
             onClick={() =>
               enable.mutate({
@@ -123,8 +155,7 @@ export const InfrastructurePage = ({
               : "Enable resource profiles"}
           </Button>
           <span className="product-muted">
-            Adds Shared development and Isolated development to this project’s
-            configuration.
+            Add shared and isolated development profiles to this project.
           </span>
         </div>
       )}
@@ -274,20 +305,9 @@ export const InfrastructurePage = ({
           </section>
         );
       })}
-      {shown.length === 0 && shownUnused.length === 0 ? (
-        <Blank
-          description={
-            search
-              ? "Try another resource or instance name."
-              : "Set an app group's category to infrastructure in project configuration to show its connections here."
-          }
-          title={
-            search
-              ? "No matching project connections"
-              : "No project infrastructure connections"
-          }
-        />
-      ) : null}
+      {shown.length === 0 && shownUnused.length === 0 && (
+        <EmptyConnections search={search} repoPath={data.repoPath} />
+      )}
       <section className="product-machine-catalog">
         <Button
           variant="ghost"

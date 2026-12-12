@@ -10,6 +10,7 @@ import {
 } from "../config-draft";
 import { FormFeedback } from "../product/async-state";
 import { Button } from "./ui/button";
+import { Disclosure } from "./ui/disclosure";
 import { Textarea } from "./ui/textarea";
 
 export const RepositoryConfigPage = ({
@@ -74,7 +75,7 @@ export const RepositoryConfigPage = ({
             .map(
               (issue) => `${issue.path.join(".") || "config"}: ${issue.message}`
             )
-            .join("; ");
+            .join("\n");
   }
 
   const requestClose = () => {
@@ -110,7 +111,7 @@ export const RepositoryConfigPage = ({
   return (
     <section className="bg-background flex min-w-0 flex-col">
       <header className="bg-background shrink-0 border-b">
-        <div className="mx-auto flex w-full max-w-5xl items-start gap-3 px-6 py-5">
+        <div className="mx-auto flex w-full max-w-5xl items-start gap-3 pb-4">
           <Button
             aria-label="Back to project settings"
             onClick={requestClose}
@@ -129,36 +130,55 @@ export const RepositoryConfigPage = ({
         </div>
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto flex w-full max-w-5xl flex-col gap-4 px-6 py-8">
+        <div className="mx-auto flex w-full max-w-5xl flex-col gap-3 py-4">
           <div>
-            <p className="font-medium">{configPath}</p>
-            <p className="text-muted-foreground text-sm">
-              HTTP Apps receive stable Friendly URLs and dynamic backing ports.
-              Use tokens such as {"{apps.web.port}"} and {"{apps.web.url}"} in
-              group environment variables. Set an app group&apos;s category to
-              &quot;infrastructure&quot; to include its instances in the
-              Infrastructure tab.
-            </p>
+            <p className="font-medium wrap-anywhere">{configPath}</p>
+            <Disclosure
+              className="product-diagnostics"
+              summary="Ports, URLs and infrastructure"
+            >
+              <p className="text-muted-foreground text-sm">
+                HTTP Apps receive stable Friendly URLs and dynamic backing
+                ports. Use tokens such as {"{apps.web.port}"} and{" "}
+                {"{apps.web.url}"} in group environment variables. Set an app
+                group&apos;s category to &quot;infrastructure&quot; to include
+                its instances in the Infrastructure tab.
+              </p>
+            </Disclosure>
           </div>
           <Textarea
+            aria-invalid={!parsed.success}
+            aria-describedby={
+              parsed.success ? undefined : "configuration-errors"
+            }
             aria-label="BranchBase configuration JSON"
-            className="min-h-[32rem] font-mono text-sm"
+            className="bg-muted field-sizing-fixed h-[clamp(16rem,calc(100dvh-22rem),48rem)] resize-y rounded-lg p-4 font-mono text-sm"
             onChange={(event) => setSource(event.target.value)}
             spellCheck={false}
             value={source}
           />
+          {validationMessage && (
+            <div
+              role="alert"
+              id="configuration-errors"
+              className="config-error-list"
+            >
+              <strong>Configuration needs attention</strong>
+              <ul>
+                {validationMessage.split("\n").map((line) => (
+                  <li key={line}>{line}</li>
+                ))}
+              </ul>
+            </div>
+          )}
           <FormFeedback
-            error={validationMessage ? new Error(validationMessage) : saveError}
-            title={
-              validationMessage
-                ? "Configuration needs attention"
-                : "Could not save configuration"
-            }
+            error={saveError}
+            title="Could not save configuration"
           />
         </div>
       </div>
       <footer className="bg-background shrink-0 border-t">
-        <div className="mx-auto flex w-full max-w-5xl items-center justify-end gap-2 px-6 py-4">
+        <div className="mx-auto flex w-full max-w-5xl flex-wrap items-center justify-end gap-2 py-4">
           {discardOpen ? (
             <>
               <p className="text-muted-foreground mr-auto">

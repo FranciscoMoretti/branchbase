@@ -12,9 +12,10 @@ export const appGroupStatus = (
   if (
     group.apps.some(
       (app) =>
-        app.protocol === "http" &&
-        app.readiness === "ready" &&
-        (app.routeState === "conflict" || app.routeState === "unavailable")
+        app.ownership === "foreign" ||
+        (app.protocol === "http" &&
+          app.readiness === "ready" &&
+          (app.routeState === "conflict" || app.routeState === "unavailable"))
     )
   ) {
     return "partial";

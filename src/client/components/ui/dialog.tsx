@@ -47,7 +47,7 @@ const DialogContent = ({
     <DialogOverlay />
     <DialogPrimitive.Popup
       className={cn(
-        "data-open:fade-in-0 data-open:zoom-in-95 data-closed:fade-out-0 data-closed:zoom-out-95 bg-popover text-popover-foreground ring-foreground/10 data-closed:animate-out data-open:animate-in fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-none p-4 text-xs/relaxed ring-1 duration-100 outline-none sm:max-w-sm",
+        "data-open:fade-in-0 data-open:zoom-in-95 data-closed:fade-out-0 data-closed:zoom-out-95 bg-popover text-popover-foreground ring-foreground/10 data-closed:animate-out data-open:animate-in fixed top-1/2 left-1/2 z-50 grid max-h-[calc(100dvh-2rem)] w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-5 overflow-auto rounded-xl p-5 text-[13px]/relaxed shadow-xl ring-1 duration-100 outline-none sm:max-w-md sm:p-6",
         className
       )}
       data-slot="dialog-content"
@@ -75,7 +75,7 @@ const DialogContent = ({
 
 const DialogHeader = ({ className, ...props }: React.ComponentProps<"div">) => (
   <div
-    className={cn("flex flex-col gap-1 text-left", className)}
+    className={cn("flex flex-col gap-1.5 pr-6 text-left", className)}
     data-slot="dialog-header"
     {...props}
   />
@@ -108,7 +108,7 @@ const DialogFooter = ({
 
 const DialogTitle = ({ className, ...props }: DialogPrimitive.Title.Props) => (
   <DialogPrimitive.Title
-    className={cn("text-sm font-medium", className)}
+    className={cn("text-base font-semibold tracking-tight", className)}
     data-slot="dialog-title"
     {...props}
   />

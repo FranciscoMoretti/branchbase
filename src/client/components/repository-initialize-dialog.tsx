@@ -12,6 +12,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "./ui/dialog";
+import { Textarea } from "./ui/textarea";
 
 export const RepositoryInitializeDialog = ({
   onClose,
@@ -83,9 +84,12 @@ export const RepositoryInitializeDialog = ({
                   this project.
                 </p>
               )}
-              <pre className="config-preview">
-                {JSON.stringify(preview.data.config, null, 2)}
-              </pre>
+              <Textarea
+                aria-label="Configuration preview"
+                className="config-preview resize-none rounded-md font-mono"
+                readOnly
+                value={JSON.stringify(preview.data.config, null, 2)}
+              />
               <code className="config-destination">
                 {preview.data.configPath}
               </code>

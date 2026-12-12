@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 
 import type { RepositoryTrustApproval } from "../configuration/repository-trust-approval";
 
@@ -45,6 +45,7 @@ export const useRepositoryTrust = ({
   trusted: boolean;
 }) => {
   const [request, setRequest] = useState<TrustRequest | null>(null);
+  const approving = useRef<TrustRequest | null>(null);
   const key = repoPath;
   const currentRequest = request?.key === key ? request : null;
   const activeTrusted = currentRequest?.trusted ?? trusted;
@@ -86,15 +87,19 @@ export const useRepositoryTrust = ({
 
   const approve = useCallback(
     async (authorize: () => Promise<unknown>) => {
-      const action = currentRequest?.action ?? null;
+      if (!currentRequest || approving.current === currentRequest) {
+        return;
+      }
+      approving.current = currentRequest;
       try {
         await authorize();
       } catch {
+        approving.current = null;
         return;
       }
       setRequest(null);
       try {
-        await action?.();
+        await currentRequest.action();
       } catch {
         // The command mutation owns its error state and presentation.
       }

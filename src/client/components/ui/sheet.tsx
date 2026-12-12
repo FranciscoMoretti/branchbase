@@ -40,10 +40,12 @@ const SheetContent = ({
   children,
   side = "right",
   showCloseButton = true,
+  closeLabel = "Close",
   ...props
 }: SheetPrimitive.Popup.Props & {
   side?: "top" | "right" | "bottom" | "left";
   showCloseButton?: boolean;
+  closeLabel?: string;
 }) => (
   <SheetPortal>
     <SheetOverlay />
@@ -59,6 +61,7 @@ const SheetContent = ({
       {children}
       {showCloseButton && (
         <SheetPrimitive.Close
+          aria-label={closeLabel}
           data-slot="sheet-close"
           render={
             <Button
@@ -69,7 +72,7 @@ const SheetContent = ({
           }
         >
           <XIcon />
-          <span className="sr-only">Close</span>
+          <span className="sr-only">{closeLabel}</span>
         </SheetPrimitive.Close>
       )}
     </SheetPrimitive.Popup>

@@ -124,10 +124,10 @@ test("detected listeners make a project active and quiet unconfigured projects a
   expect(projectIsActive(project)).toBe(true);
   expect(projectIsActive(quiet)).toBe(false);
   const html = render(<ProjectsPage />, [quiet, project]);
-  expect(html.indexOf(">App</a>")).toBeGreaterThan(
+  expect(html.indexOf(">App</a>")).toBeLessThan(
     html.indexOf(">A quiet project</a>")
   );
-  expect(html).toContain("3 services detected");
+  expect(html).toContain("Detected · Running");
   expect(html).toContain("Observing");
   expect(html).not.toContain("Inspection unavailable");
 });

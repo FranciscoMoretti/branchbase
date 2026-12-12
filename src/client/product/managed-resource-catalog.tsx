@@ -13,6 +13,7 @@ import { Input } from "../components/ui/input";
 import { Label } from "../components/ui/label";
 import { useCommand } from "../mutations";
 import { FormFeedback } from "./async-state";
+import { hrefFor, useProjects } from "./data";
 import { countLabel, ErrorNotice, Status } from "./primitives";
 
 type ManagedResource = NonNullable<
@@ -51,12 +52,66 @@ const instanceState = (
     actionLabel,
     building,
     busy,
+    consumerRuns: observation?.consumerRuns ?? [],
     health,
     inUse,
     observation,
     operating,
     running,
   };
+};
+const ActiveConsumers = ({
+  runs,
+}: {
+  runs: ManagedResource["observations"][string]["consumerRuns"];
+}) => {
+  const projects = useProjects(false);
+  if (!runs?.length) {
+    return null;
+  }
+  return (
+    <ul className="active-consumers">
+      {runs.map((run) => {
+        const project = projects.data?.find(
+          (item) => item.path === run.repoPath
+        );
+        const tree = project?.workspace?.worktrees.find(
+          (item) => item.path === run.worktreePath
+        );
+        const group = tree?.appGroups.find(
+          (item) => item.instance.id === run.instanceId
+        );
+        const content = (
+          <>
+            <strong>
+              {project?.name ?? run.repoPath} ·{" "}
+              {tree?.branch ?? run.worktreePath.split("/").at(-1)}
+            </strong>
+            <span>
+              {run.groupId} · {run.worktreePath}
+            </span>
+          </>
+        );
+        return (
+          <li key={JSON.stringify([run.repoPath, run.instanceId])}>
+            {group && tree ? (
+              <a
+                href={hrefFor({
+                  group: group.id,
+                  repo: run.repoPath,
+                  worktree: tree.id,
+                })}
+              >
+                {content}
+              </a>
+            ) : (
+              content
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
 };
 const InstanceCard = ({
   resource,
@@ -75,6 +130,7 @@ const InstanceCard = ({
     actionLabel,
     building,
     busy,
+    consumerRuns,
     health,
     inUse,
     observation,
@@ -101,6 +157,7 @@ const InstanceCard = ({
           : "Consumer count unavailable"}
         {observation?.manual ? " · manual command in use" : ""}
       </p>
+      {consumerRuns.length > 0 && <ActiveConsumers runs={consumerRuns} />}
       <div className="flex flex-wrap gap-2">
         <Button
           variant={running ? "outline" : "default"}

@@ -201,6 +201,18 @@ test("four applications across projects share two independently identified manag
     expect(
       readFileSync(path.join(f.owner, "starts"), "utf-8").trim().split("\n")
     ).toHaveLength(2);
+    const sharedConsumers = f.runtime
+      .managedCatalog()
+      .find((resource) => resource.id === "database")?.observations["0"];
+    expect(sharedConsumers?.consumers).toBe(2);
+    expect(
+      sharedConsumers?.consumerRuns.map((run) => run.worktreePath).toSorted()
+    ).toEqual(
+      targets
+        .slice(0, 2)
+        .map((target) => target.worktree.path)
+        .toSorted()
+    );
     const firstContext = await f.runtime.manualCommandContext(targets[0]);
     expect(firstContext.env).toEqual({
       DATABASE: "core-api-0",

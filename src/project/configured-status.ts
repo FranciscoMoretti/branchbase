@@ -109,14 +109,20 @@ export const readConfiguredStatus = (
     (worktree) =>
       state.runningInstancesForWorktree(projectRoot, worktree.path).length > 0
   );
-  const hasSharedRuns = state
+  const hasObservableEndpoints = state
     .allResourceInstances()
-    .some(
-      ({ repoPath: owner, instance }) =>
-        owner.startsWith("resource:") && instance.run
-    );
+    .some(({ repoPath: owner, instance }) => {
+      const shared = owner.startsWith("resource:");
+      return (
+        (shared && Boolean(instance.run)) ||
+        ((owner === projectRoot || shared) &&
+          Object.values(instance.endpoints).some(
+            (endpoint) => endpoint.port !== null
+          ))
+      );
+    });
   const ports =
-    hasRuns || hasSharedRuns
+    hasRuns || hasObservableEndpoints
       ? inspectListeningPorts()
       : {
           pidsByPort: new Map<number, Set<number>>(),

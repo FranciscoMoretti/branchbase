@@ -3,10 +3,11 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
   PlayIcon,
-  GitBranchIcon,
+  ListTodoIcon,
   SquareIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { useId, useState } from "react";
+import type { ReactNode } from "react";
 
 import { appGroupStatus } from "../../app-group/status";
 import type { CodexIntegrationSnapshot } from "../../codex/codex-integration";
@@ -19,27 +20,28 @@ import type {
 import { AppGroupActionsMenu } from "../components/app-group-actions-menu";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuTrigger,
-} from "../components/ui/dropdown-menu";
 import { Spinner } from "../components/ui/spinner";
 import { WorktreeActionsMenu } from "../components/worktree-actions-menu";
 import type { WorktreeCommandActions } from "../worktree-command-menu";
 import { DiskUsageMetric } from "./disk-usage-metric";
+import { worktreeUsage } from "./inventory-metrics";
+import { InventoryTable } from "./inventory-table";
+import type { InventoryItem } from "./inventory-table";
 import type { ProductPanel } from "./location";
 import { AppLink, Blank, Status } from "./primitives";
 import {
   endpointRuntime,
+  groupPortConflictLabel,
   runtimeSummary,
   worktreeRuntimeReasons,
 } from "./runtime-summary";
+import { useWorktreeListFocus } from "./use-worktree-list-focus";
 
 export interface GroupControls {
+  progress?: (
+    worktree: WorktreeSnapshot,
+    group: AppGroupSnapshot
+  ) => string | undefined;
   blocked: (worktree: WorktreeSnapshot, group: AppGroupSnapshot) => boolean;
   inspect: (
     worktree: WorktreeSnapshot,
@@ -51,16 +53,56 @@ export interface GroupControls {
   review: (worktree: WorktreeSnapshot) => void;
   toggle: (worktree: WorktreeSnapshot, group: AppGroupSnapshot) => void;
 }
+const runtimeStatus = ({
+  worktree,
+  controls,
+  inList = false,
+}: {
+  worktree: WorktreeSnapshot;
+  controls: GroupControls;
+  inList?: boolean;
+}) => {
+  const summary = runtimeSummary(worktree);
+  const progress = worktree.appGroups
+    .map((group) => controls.progress?.(worktree, group))
+    .find(Boolean);
+  if (progress) {
+    return { label: `${progress}…`, value: "pending" };
+  }
+  if (inList && worktree.configuration.error) {
+    return { label: "Configuration error", value: "partial" };
+  }
+  if (inList && worktree.endpointProfile?.error) {
+    return { label: "Check ports", value: "partial" };
+  }
+  const showReadiness =
+    inList &&
+    summary.value === "partial" &&
+    summary.ready > 0 &&
+    summary.ready < summary.total &&
+    !worktree.appGroups.some(
+      (group) => group.cleanupOnly || groupPortConflictLabel(group)
+    );
+  return {
+    label: showReadiness
+      ? `${summary.ready} of ${summary.total} services ready`
+      : summary.label,
+    value: summary.value,
+  };
+};
+
+export const WorktreeRuntimeStatus = (
+  props: Parameters<typeof runtimeStatus>[0]
+) => <Status {...runtimeStatus(props)} />;
+
 export const GroupToggle = ({
   group,
   worktree,
   controls,
-  compact = false,
 }: {
   group: AppGroupSnapshot;
   worktree: WorktreeSnapshot;
   controls: GroupControls;
-  compact?: boolean;
 }) => {
   if (group.external) {
     return <span className="product-muted">Externally managed</span>;
@@ -69,84 +111,56 @@ export const GroupToggle = ({
   const busy = controls.blocked(worktree, group);
   const actionIcon = running ? <SquareIcon /> : <PlayIcon />;
   const actionLabel = running ? "Stop" : "Start";
+  const progress =
+    controls.progress?.(worktree, group) ??
+    (group.pending ? "Updating" : undefined);
   return (
     <Button
-      aria-label={`${running ? "Stop" : "Start"} ${group.name} in ${worktree.branch}`}
+      aria-label={`${progress ?? actionLabel} ${group.name} in ${worktree.branch}`}
+      aria-busy={Boolean(progress)}
+      data-lifecycle-action={actionLabel}
       disabled={busy}
       onClick={() => controls.toggle(worktree, group)}
-      size={compact ? "icon-sm" : "sm"}
+      size="sm"
       title={`${running ? "Stop" : "Start"} ${group.name}`}
-      variant={compact || running ? "outline" : "default"}
+      variant={running || groupPortConflictLabel(group) ? "outline" : "default"}
     >
       {busy ? <Spinner /> : actionIcon}
-      {compact ? null : actionLabel}
+      {progress ? `${progress}…` : actionLabel}
     </Button>
   );
 };
-const AppOverflow = ({
-  group,
-  worktree,
-  controls,
-}: {
-  group: AppGroupSnapshot;
-  worktree: WorktreeSnapshot;
-  controls: GroupControls;
-}) => (
-  <DropdownMenu>
-    <DropdownMenuTrigger render={<Button size="sm" variant="link" />}>
-      +{group.apps.length - 2} apps
-    </DropdownMenuTrigger>
-    <DropdownMenuContent className="min-w-72">
-      <DropdownMenuGroup>
-        <DropdownMenuLabel>
-          {group.name} apps · {worktree.branch}
-        </DropdownMenuLabel>
-        {group.apps.slice(2).map((app) =>
-          app.open && app.url ? (
-            <DropdownMenuItem
-              key={app.id}
-              render={
-                <a
-                  aria-label={`Open ${app.label}`}
-                  href={app.url}
-                  rel="noreferrer"
-                  target="_blank"
-                >
-                  <span className="flex-1">{app.label}</span>
-                  <Status {...endpointRuntime(app, group)} />
-                  Open
-                </a>
-              }
-            />
-          ) : (
-            <DropdownMenuItem
-              key={app.id}
-              onClick={() => controls.inspect(worktree, group)}
-            >
-              <span className="flex-1">{app.label}</span>
-              <Status {...endpointRuntime(app, group)} />
-            </DropdownMenuItem>
-          )
-        )}
-        <DropdownMenuItem onClick={() => controls.inspect(worktree, group)}>
-          View {group.name} details
-        </DropdownMenuItem>
-      </DropdownMenuGroup>
-    </DropdownMenuContent>
-  </DropdownMenu>
-);
 const ServiceEndpoint = ({
   app,
   group,
+  progress,
 }: {
   app: AppEndpointSnapshot;
   group: AppGroupSnapshot;
+  progress?: string;
 }) => {
-  const state = endpointRuntime(app, group);
+  const state = endpointRuntime(app, group, progress);
+  if (state.value === "stopped" && appGroupStatus(group) === "stopped") {
+    return app.label === group.name ? null : (
+      <span className="product-service-endpoint product-muted">
+        {app.label}
+      </span>
+    );
+  }
+  if (state.value === "pending") {
+    return (
+      <span className="product-service-endpoint">
+        {app.label}
+        <code>{state.label}</code>
+      </span>
+    );
+  }
   const label =
     state.value === "running" && app.port ? `:${app.port}` : state.label;
   const showLink =
-    app.open || app.readiness === "ready" || app.label !== group.name;
+    (app.open && app.url) ||
+    (app.readiness === "ready" && app.directUrl) ||
+    app.label !== group.name;
   return (
     <span className="product-service-endpoint">
       {showLink ? <AppLink app={app} name={app.label !== group.name} /> : null}
@@ -154,80 +168,68 @@ const ServiceEndpoint = ({
     </span>
   );
 };
-export const GroupSummary = ({
+const GroupSummary = ({
   group,
   worktree,
   controls,
-  expanded = false,
 }: {
   group: AppGroupSnapshot;
   worktree: WorktreeSnapshot;
   controls: GroupControls;
-  expanded?: boolean;
 }) => {
-  const status = appGroupStatus(group);
+  const progress = controls.progress?.(worktree, group);
+  const status = progress ? "pending" : appGroupStatus(group);
+  const conflictLabel = progress ? undefined : groupPortConflictLabel(group);
   return (
-    <div
-      className={expanded ? "product-group-expanded" : "product-group-compact"}
-    >
+    <div data-group-id={group.id} className="product-group-expanded">
       <div className="product-group-name">
         <Button
           onClick={() => controls.inspect(worktree, group)}
           size="sm"
           variant="ghost"
         >
-          {expanded ? <BoxIcon /> : null}
-          <Status label={group.name} value={status} />
+          <BoxIcon />
+          {group.name}
         </Button>
-        {group.instance.mode === "selectable" ? (
+        {group.instance.mode === "selectable" && (
           <span className="product-instance-name">{group.instance.name}</span>
-        ) : null}
+        )}
       </div>
       <div className="product-group-links">
-        {group.apps.slice(0, expanded ? undefined : 2).map((app) => (
-          <ServiceEndpoint app={app} group={group} key={app.id} />
+        {group.apps.map((app) => (
+          <ServiceEndpoint
+            app={app}
+            group={group}
+            key={app.id}
+            progress={progress}
+          />
         ))}
-        {!expanded && group.apps.length > 2 ? (
-          <AppOverflow controls={controls} group={group} worktree={worktree} />
-        ) : null}
-        {status === "partial" ? (
-          <Button
-            onClick={() => controls.inspect(worktree, group)}
-            size="sm"
-            variant="link"
-          >
-            Needs attention · View logs
-          </Button>
-        ) : null}
+        <Button
+          onClick={() =>
+            controls.inspect(
+              worktree,
+              group,
+              conflictLabel ? "configuration" : "logs"
+            )
+          }
+          size="sm"
+          variant="link"
+        >
+          {conflictLabel ? "Inspect ports" : "Logs"}
+        </Button>
       </div>
-      {expanded ? null : (
-        <GroupToggle
-          compact
-          controls={controls}
+      <Status label={progress ?? conflictLabel} value={status} />
+      <div className="product-actions">
+        <GroupToggle controls={controls} group={group} worktree={worktree} />
+        <AppGroupActionsMenu
           group={group}
+          onRestart={() => controls.restart(worktree, group)}
+          onRetry={() => controls.retry(worktree, group)}
+          onToggle={() => controls.toggle(worktree, group)}
+          pending={controls.blocked(worktree, group)}
           worktree={worktree}
         />
-      )}
-      {expanded ? (
-        <>
-          <Status value={status} />
-          <div className="product-actions">
-            <GroupToggle
-              controls={controls}
-              group={group}
-              worktree={worktree}
-            />
-            <AppGroupActionsMenu
-              group={group}
-              onRestart={() => controls.restart(worktree, group)}
-              onRetry={() => controls.retry(worktree, group)}
-              onToggle={() => controls.toggle(worktree, group)}
-              pending={controls.blocked(worktree, group)}
-              worktree={worktree}
-            />
-          </div>
-        </>
-      ) : null}
+      </div>
     </div>
   );
 };
@@ -246,7 +248,9 @@ const TaskSummary = ({
   );
   let label = tasks === undefined ? "Loading tasks…" : "No tasks";
   if (tasks?.length) {
-    label = "Tasks idle or unknown";
+    label = tasks.every((task) => task.activity?.state === "ready")
+      ? "Ready"
+      : "Activity unknown";
   }
   let status = "stopped";
   if (working) {
@@ -262,11 +266,19 @@ const TaskSummary = ({
     status = "partial";
   }
   return (
-    <Button onClick={onOpen} size="sm" variant="ghost">
+    <Button
+      className="task-summary"
+      onClick={onOpen}
+      size="sm"
+      variant="ghost"
+      title={tasks?.[0]?.title ?? label}
+      aria-label={`Worktree tasks · ${label} · ${tasks?.length ?? 0}`}
+    >
+      <ListTodoIcon />
+      {tasks?.length
+        ? `${tasks.length} ${tasks.length === 1 ? "task" : "tasks"} ·`
+        : null}
       <Status label={label} value={status} />
-      {tasks?.length ? (
-        <span className="product-muted">· {tasks.length} tasks</span>
-      ) : null}
     </Button>
   );
 };
@@ -282,90 +294,70 @@ const RuntimeReasons = ({ reasons }: { reasons: string[] }) =>
     </p>
   ) : null;
 
-const EnvironmentRow = ({
+const trustNotice = (worktree: WorktreeSnapshot, controls: GroupControls) => {
+  if (
+    worktree.configuration.trusted ||
+    worktree.appGroups.some(
+      (group) => controls.progress?.(worktree, group) === "Starting"
+    )
+  ) {
+    return null;
+  }
+  return (
+    <div className="product-trust-notice">
+      <span>Commands need approval</span>
+      <Button
+        onClick={() => controls.review(worktree)}
+        size="sm"
+        variant="link"
+      >
+        Review commands
+      </Button>
+    </div>
+  );
+};
+
+const EnvironmentDetails = ({
   worktree,
   groups,
   controls,
-  commandActions,
-  onDelete,
   tasks,
-  expanded,
-  setExpanded,
   codexError,
 }: {
   worktree: WorktreeSnapshot;
   groups: AppGroupSnapshot[];
   controls: GroupControls;
-  commandActions: WorktreeCommandActions;
-  onDelete: (worktree: WorktreeSnapshot) => void;
   tasks?: CodexIntegrationSnapshot["worktrees"][string]["tasks"];
   codexError: boolean;
-  expanded: boolean;
-  setExpanded: (value: boolean) => void;
 }) => {
   const primary =
     worktree.appGroups.find((group) => group.id === worktree.primaryAppGroup) ??
     worktree.appGroups[0];
-  const summary = runtimeSummary(worktree);
-  const reasons = worktreeRuntimeReasons(worktree);
   return (
-    <article className="product-environment">
-      <div className="product-environment-heading">
-        <Button
-          aria-expanded={expanded}
-          aria-label={`${expanded ? "Collapse" : "Expand"} ${worktree.branch}`}
-          onClick={() => setExpanded(!expanded)}
-          size="icon-sm"
-          variant="ghost"
-        >
-          {expanded ? <ChevronDownIcon /> : <ChevronRightIcon />}
-        </Button>
-        <div className="product-environment-title">
-          <Button
-            className="product-branch-button"
-            disabled={!primary}
-            onClick={() => controls.inspect(worktree, primary)}
-            variant="ghost"
-          >
-            <GitBranchIcon />
-            {worktree.branch}
-          </Button>
-          {worktree.isMain ? <Badge variant="secondary">Main</Badge> : null}
-          <span className="product-muted">
-            {tasks?.[0]?.title ?? worktree.name}
-          </span>
-        </div>
+    <div className="product-worktree-details">
+      <div className="product-worktree-meta">
+        {worktree.isMain && <Badge variant="secondary">Primary worktree</Badge>}
         <DiskUsageMetric usage={worktree.disk} />
-        <Status value={summary.value} label={summary.label} />
-        <span className="product-readiness-count">
-          {summary.ready}/{summary.total} ready
-        </span>
-        {hasTaskSummary(tasks, codexError) ? (
+        {hasTaskSummary(tasks, codexError) && primary ? (
           <TaskSummary
             onOpen={() => controls.inspect(worktree, primary, "tasks")}
             tasks={tasks}
             unavailable={codexError}
           />
         ) : null}
-        <WorktreeActionsMenu
-          commandActions={commandActions}
-          includeLifecycle={false}
-          onDelete={() => onDelete(worktree)}
-          onInspect={() => controls.inspect(worktree, primary)}
-          pending={worktree.setupState === "running"}
-          worktree={worktree}
-        />
       </div>
-      <RuntimeReasons reasons={reasons} />
-      {worktree.configuration.trusted ? null : (
+      <RuntimeReasons
+        reasons={worktreeRuntimeReasons(worktree, controls.progress, groups)}
+      />
+      {worktree.endpointProfile?.error && primary && (
         <div className="product-trust-notice">
-          <span>Commands need approval</span>
+          <span>{worktree.endpointProfile.error}</span>
           <Button
-            onClick={() => controls.review(worktree)}
             size="sm"
             variant="link"
+            onClick={() => controls.inspect(worktree, primary, "configuration")}
           >
-            Review commands
+            Inspect ports
           </Button>
         </div>
       )}
@@ -377,51 +369,52 @@ const EnvironmentRow = ({
               : "Setup failed. Run setup again from the worktree menu.")}
         </p>
       ) : null}
-      <div
-        className={
-          expanded ? "product-expanded-groups" : "product-compact-groups"
-        }
-      >
-        {groups.slice(0, expanded ? undefined : 2).map((group) => (
-          <GroupSummary
-            controls={controls}
-            expanded={expanded}
-            group={group}
-            key={`${group.id}:${group.instance.id}`}
-            worktree={worktree}
-          />
-        ))}
-        {!expanded && groups.length > 2 ? (
-          <DropdownMenu>
-            <DropdownMenuTrigger render={<Button size="sm" variant="link" />}>
-              +{groups.length - 2} groups
-            </DropdownMenuTrigger>
-            <DropdownMenuContent className="min-w-64">
-              <DropdownMenuGroup>
-                <DropdownMenuLabel>{worktree.branch}</DropdownMenuLabel>
-                {groups.slice(2).map((group) => (
-                  <DropdownMenuItem
-                    key={group.id}
-                    onClick={() => controls.inspect(worktree, group)}
-                  >
-                    <Status label={group.name} value={appGroupStatus(group)} />
-                    <span className="product-muted">Details & controls</span>
-                  </DropdownMenuItem>
-                ))}
-                <DropdownMenuItem onClick={() => setExpanded(true)}>
-                  Expand all groups
-                </DropdownMenuItem>
-              </DropdownMenuGroup>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        ) : null}
-        {!expanded &&
-        groups.slice(2).some((group) => appGroupStatus(group) === "partial") ? (
-          <Button onClick={() => setExpanded(true)} variant="link">
-            Additional groups need attention
-          </Button>
-        ) : null}
+      {groups.map((group) => (
+        <GroupSummary
+          controls={controls}
+          group={group}
+          key={`${group.id}:${group.instance.id}`}
+          worktree={worktree}
+        />
+      ))}
+    </div>
+  );
+};
+const EnvironmentRow = ({
+  item,
+  expanded,
+  setExpanded,
+}: {
+  item: InventoryItem;
+  expanded: boolean;
+  setExpanded: (value: boolean) => void;
+}) => {
+  const statusId = useId();
+  return (
+    <article
+      className="product-environment"
+      data-expanded={expanded}
+      data-worktree-id={item.id}
+    >
+      <div className="product-environment-heading">
+        <Button
+          className="product-branch-button"
+          aria-expanded={expanded}
+          aria-label={`${expanded ? "Collapse" : "Expand"} ${item.name}`}
+          aria-describedby={statusId}
+          onClick={() => setExpanded(!expanded)}
+          variant="ghost"
+        >
+          {expanded ? <ChevronDownIcon /> : <ChevronRightIcon />}
+          <span className="worktree-name">{item.name}</span>
+          <span className="worktree-state" id={statusId}>
+            {item.statusCell}
+          </span>
+        </Button>
+        {item.actions}
       </div>
+      {item.notice}
+      {expanded && item.details}
     </article>
   );
 };
@@ -434,6 +427,9 @@ export const EnvironmentList = ({
   expandedIds,
   onExpand,
   runningOnly = false,
+  emptyState,
+  table,
+  filter,
   codexError,
 }: {
   worktrees: WorktreeSnapshot[];
@@ -445,55 +441,105 @@ export const EnvironmentList = ({
   expandedIds?: string[];
   onExpand?: (id: string, expanded: boolean) => void;
   runningOnly?: boolean;
+  emptyState?: ReactNode;
+  table?: { repoPath: string; toolbar: ReactNode };
+  filter?: string;
 }) => {
-  const [localExpandedIds, setLocalExpandedIds] = useState<string[]>([]);
+  const focus = useWorktreeListFocus(filter, worktrees);
+  // Running is a service control surface. Worktree lists start closed.
+  const [toggledIds, setToggledIds] = useState<string[]>([]);
   const expand =
     onExpand ??
     ((id: string, expanded: boolean) =>
-      setLocalExpandedIds((current) =>
-        expanded
-          ? [...new Set([...current, id])]
-          : current.filter((value) => value !== id)
+      setToggledIds((current) =>
+        expanded === runningOnly
+          ? current.filter((value) => value !== id)
+          : [...new Set([...current, id])]
       ));
   const seen = new Set<string>();
-  return (
-    <div className="product-environments">
-      {worktrees.map((worktree) => {
-        const groups = runningOnly
-          ? worktree.appGroups.filter((group) => {
-              if (!appGroupIsRunning(group) || seen.has(group.instance.id)) {
-                return false;
-              }
-              seen.add(group.instance.id);
-              return true;
-            })
-          : worktree.appGroups;
-        if (runningOnly && groups.length === 0) {
-          return null;
-        }
-        return (
-          <EnvironmentRow
-            groups={groups}
-            codexError={codexError}
+  const rows = worktrees.flatMap((worktree): InventoryItem[] => {
+    const groups = runningOnly
+      ? worktree.appGroups.filter((group) => {
+          if (!appGroupIsRunning(group) || seen.has(group.instance.id)) {
+            return false;
+          }
+          seen.add(group.instance.id);
+          return true;
+        })
+      : worktree.appGroups;
+    if (runningOnly && !groups.length) {
+      return [];
+    }
+    const primary =
+      worktree.appGroups.find(
+        (group) => group.id === worktree.primaryAppGroup
+      ) ?? worktree.appGroups[0];
+    const status = runtimeStatus({ controls, inList: true, worktree });
+    const tasks = codex
+      ? (codex.worktrees[worktree.id]?.tasks ?? [])
+      : undefined;
+    return [
+      {
+        actions: (
+          <WorktreeActionsMenu
             commandActions={commandActions}
-            controls={controls}
-            expanded={(expandedIds ?? localExpandedIds).includes(worktree.id)}
-            key={worktree.id}
-            onDelete={onDelete}
-            setExpanded={(value) => expand(worktree.id, value)}
-            tasks={
-              codex ? (codex.worktrees[worktree.id]?.tasks ?? []) : undefined
-            }
+            includeLifecycle={false}
+            onDelete={() => onDelete(worktree)}
+            onInspect={() => controls.inspect(worktree, primary)}
+            pending={worktree.setupState === "running"}
             worktree={worktree}
           />
-        );
-      })}
-      {worktrees.length === 0 ? (
-        <Blank
-          description="Try another search or filter."
-          title="No matching worktrees"
+        ),
+        details: (
+          <EnvironmentDetails
+            worktree={worktree}
+            controls={controls}
+            groups={groups}
+            tasks={tasks}
+            codexError={codexError}
+          />
+        ),
+        disk: worktree.disk,
+        id: worktree.id,
+        name: worktree.branch,
+        notice: trustNotice(worktree, controls),
+        path: worktree.path,
+        status: status.label,
+        statusCell: <Status {...status} />,
+        tasks: tasks?.length,
+        usage: table ? worktreeUsage(worktree) : undefined,
+      },
+    ];
+  });
+  const empty = emptyState ?? (
+    <Blank
+      description="Try another search or filter."
+      title="No matching worktrees"
+    />
+  );
+  return (
+    <div className="product-environments" {...focus}>
+      {table ? (
+        <InventoryTable
+          key={table.repoPath}
+          {...table}
+          rows={rows}
+          empty={empty}
         />
-      ) : null}
+      ) : (
+        rows.map((item) => (
+          <EnvironmentRow
+            key={item.id}
+            item={item}
+            expanded={
+              expandedIds?.includes(item.id) ??
+              runningOnly !== toggledIds.includes(item.id)
+            }
+            setExpanded={(value) => expand(item.id, value)}
+          />
+        ))
+      )}
+      {!table && !worktrees.length && empty}
     </div>
   );
 };

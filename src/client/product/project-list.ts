@@ -1,5 +1,5 @@
 import type { ProjectOverview } from "../../project/catalog-contract";
-import { runtimeSummary } from "./runtime-summary";
+import { worktreeNeedsAttention } from "./runtime-summary";
 
 export const projectIsActive = (project: ProjectOverview): boolean =>
   (project.workspace?.globalRunningCount ?? 0) > 0 ||
@@ -12,17 +12,11 @@ export const projectNeedsAttention = (project: ProjectOverview): boolean =>
   Boolean(
     project.error ||
     project.observation?.warning ||
-    project.workspace?.worktrees.some(
-      (worktree) =>
-        worktree.configuration.error ||
-        !worktree.configuration.trusted ||
-        worktree.setupState === "failed" ||
-        runtimeSummary(worktree).value === "partial"
-    )
+    project.workspace?.worktrees.some(worktreeNeedsAttention)
   );
 
 export type ProjectFilter = "all" | "running" | "stopped" | "attention";
-export type ProjectSort = "started" | "name";
+export type ProjectSort = "priority" | "started" | "name";
 
 export const selectProjects = (
   projects: ProjectOverview[],
@@ -48,10 +42,15 @@ export const selectProjects = (
     })
     .toSorted(
       (a, b) =>
-        (sort === "started"
-          ? (Date.parse(b.lastStartedAt ?? "") || 0) -
-            (Date.parse(a.lastStartedAt ?? "") || 0)
+        (sort === "priority"
+          ? Number(projectNeedsAttention(b)) -
+              Number(projectNeedsAttention(a)) ||
+            Number(projectIsActive(b)) - Number(projectIsActive(a))
           : 0) ||
+        (sort === "name"
+          ? 0
+          : (Date.parse(b.lastStartedAt ?? "") || 0) -
+            (Date.parse(a.lastStartedAt ?? "") || 0)) ||
         a.name.localeCompare(b.name) ||
         a.path.localeCompare(b.path)
     );

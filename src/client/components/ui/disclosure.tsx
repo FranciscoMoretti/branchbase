@@ -5,13 +5,21 @@ export const Disclosure = ({
   children,
   className,
   open,
+  onOpenChange,
 }: {
   summary: string;
   children: ReactNode;
   className?: string;
   open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }) => (
-  <details className={className} open={open}>
+  <details
+    className={className}
+    open={open}
+    onToggle={
+      onOpenChange && ((event) => onOpenChange(event.currentTarget.open))
+    }
+  >
     <summary>{summary}</summary>
     {children}
   </details>
