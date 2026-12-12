@@ -40,8 +40,9 @@ export const useProjects = (poll = true) =>
     queryKey: ["projects"],
     refetchInterval: poll ? 5000 : false,
   });
-export const useActivity = (repoPath?: string) =>
+export const useActivity = (repoPath?: string, enabled = true) =>
   useQuery({
+    enabled,
     queryFn: async () =>
       ActivityResponseSchema.parse(
         await getJson(

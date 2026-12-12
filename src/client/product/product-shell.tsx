@@ -4,17 +4,18 @@ import {
   ChevronsUpDownIcon,
   FolderGit2Icon,
   GitBranchIcon,
-  GitForkIcon,
+  ChevronRightIcon,
   LayoutGridIcon,
   ListIcon,
   LogsIcon,
   SettingsIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 
 import type { Observation } from "../../project/discovery-contract";
 import type { WorkspaceSnapshot } from "../../project/worktree-status-contract";
+import { BrandMark } from "../components/brand-mark";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -40,10 +41,15 @@ import {
   SidebarTrigger,
   useSidebar,
 } from "../components/ui/sidebar";
+import {
+  groupOperation,
+  usePendingCommandScopes,
+} from "../use-worktree-command-actions";
 import { hrefFor } from "./data";
 import type { ProductLocation } from "./data";
+import { RepositoryIcon } from "./primitives";
 import { runtimeCounts } from "./runtime-counts";
-import { runtimeSummary } from "./runtime-summary";
+import { selectedAppGroup, runtimeSummary } from "./runtime-summary";
 import { SidebarSearch } from "./sidebar-search";
 import type { SearchCatalog } from "./sidebar-search";
 
@@ -64,7 +70,7 @@ const NavigationLink = ({
 }: {
   href: string;
   label: string;
-  icon: typeof LayoutGridIcon;
+  icon?: typeof LayoutGridIcon;
   active?: boolean;
   detail?: string;
 }) => {
@@ -83,13 +89,44 @@ const NavigationLink = ({
           />
         }
       >
-        <Icon />
+        {Icon ? <Icon /> : <RepositoryIcon name={label} />}
         <span className={detail ? "product-sidebar-runtime" : undefined}>
           {label}
           {detail ? <small>{detail}</small> : null}
         </span>
       </SidebarMenuButton>
     </SidebarMenuItem>
+  );
+};
+const useShortcutWorktrees = (
+  workspace?: WorkspaceSnapshot,
+  observation?: Observation
+) => {
+  const pending = usePendingCommandScopes(workspace?.repoPath ?? "");
+  return (
+    workspace?.worktrees.map((worktree) => {
+      const progress = worktree.appGroups
+        .map((group) =>
+          groupOperation(pending, workspace.worktrees, worktree, group)
+        )
+        .find(Boolean);
+      return {
+        ...worktree,
+        status: progress
+          ? { label: progress, value: "pending" }
+          : runtimeSummary(worktree),
+      };
+    }) ??
+    observation?.worktrees.map((worktree) => ({
+      ...worktree,
+      status: {
+        label: worktree.services.length
+          ? "Services detected"
+          : "No listeners detected",
+        value: worktree.services.length ? "running" : "stopped",
+      },
+    })) ??
+    []
   );
 };
 const Navigation = ({
@@ -108,26 +145,39 @@ const Navigation = ({
   const unavailableCounts = projects.error
     ? "Counts unavailable"
     : "Loading counts…";
-  const worktrees =
-    workspace?.worktrees.map((worktree) => ({
-      ...worktree,
-      status: runtimeSummary(worktree),
-    })) ??
-    observation?.worktrees.map((worktree) => ({
-      ...worktree,
-      status: {
-        label: worktree.services.length
-          ? "Services detected"
-          : "No listeners detected",
-        value: worktree.services.length ? "running" : "stopped",
-      },
-    })) ??
-    [];
+  const worktrees = useShortcutWorktrees(workspace, observation);
+  const runningLink = (
+    <NavigationLink
+      active={location.view === "running"}
+      detail={
+        counts
+          ? `${counts.managedGroups} managed · ${counts.detectedServices} detected${projects.error ? " · Last known" : ""}`
+          : unavailableCounts
+      }
+      href={hrefFor({ view: "running" })}
+      icon={ActivityIcon}
+      label="Running"
+    />
+  );
   return (
     <Sidebar collapsible="icon">
       <SidebarHeader>
         <SidebarMenu>
-          <NavigationLink href="/?" icon={GitForkIcon} label="BranchBase" />
+          <SidebarMenuItem>
+            <SidebarMenuButton
+              tooltip="BranchBase"
+              render={
+                <a
+                  href="/?"
+                  onClick={() => setOpenMobile(false)}
+                  aria-label="BranchBase"
+                />
+              }
+            >
+              <BrandMark />
+              <span>BranchBase</span>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
         </SidebarMenu>
         <SidebarMenu>
           <SidebarMenuItem>
@@ -141,8 +191,12 @@ const Navigation = ({
                 }
                 aria-label="Switch repository"
               >
-                <FolderGit2Icon />
-                <span>
+                {scoped && name ? (
+                  <RepositoryIcon name={name} />
+                ) : (
+                  <FolderGit2Icon />
+                )}
+                <span className="truncate">
                   {scoped ? (name ?? "Repository") : "All repositories"}
                 </span>
                 <ChevronsUpDownIcon className="ml-auto" />
@@ -179,7 +233,7 @@ const Navigation = ({
                         />
                       }
                     >
-                      <FolderGit2Icon />
+                      <RepositoryIcon name={project.name} />
                       <span className="truncate">{project.name}</span>
                     </DropdownMenuItem>
                   ))}
@@ -244,6 +298,7 @@ const Navigation = ({
                 icon={LayoutGridIcon}
                 label="Repositories"
               />
+              {runningLink}
               <NavigationLink
                 active={location.view === "activity"}
                 href={hrefFor({ view: "activity" })}
@@ -258,7 +313,7 @@ const Navigation = ({
       <SidebarContent>
         <SidebarGroup>
           <SidebarGroupLabel>
-            {scoped ? "Worktrees" : "Repositories"}
+            {scoped ? "Worktree shortcuts" : "Repository shortcuts"}
           </SidebarGroupLabel>
           <SidebarMenu>
             {scoped
@@ -269,7 +324,7 @@ const Navigation = ({
                       tooltip={`${worktree.branch} · ${worktree.status.label}`}
                       render={
                         <a
-                          aria-label={worktree.branch}
+                          aria-label={`${worktree.branch} · ${worktree.status.label}`}
                           aria-current={
                             location.worktree === worktree.id
                               ? "page"
@@ -284,10 +339,20 @@ const Navigation = ({
                       }
                     >
                       <GitBranchIcon />
-                      <span className="truncate">{worktree.branch}</span>
+                      <span className="branch-shortcut" title={worktree.branch}>
+                        <span>
+                          {worktree.branch.length > 22
+                            ? worktree.branch.slice(0, -9)
+                            : worktree.branch}
+                        </span>
+                        {worktree.branch.length > 22 && (
+                          <span>{worktree.branch.slice(-9)}</span>
+                        )}
+                      </span>
                       <span
                         aria-label={worktree.status.label}
                         className="product-runtime-dot"
+                        title={worktree.status.label}
                         data-status={worktree.status.value}
                       />
                     </SidebarMenuButton>
@@ -296,7 +361,6 @@ const Navigation = ({
               : projects.data?.map((project) => (
                   <NavigationLink
                     href={hrefFor({ repo: project.path })}
-                    icon={FolderGit2Icon}
                     key={project.path}
                     label={project.name}
                   />
@@ -307,17 +371,7 @@ const Navigation = ({
       <SidebarFooter>
         <SidebarSeparator />
         <SidebarMenu>
-          <NavigationLink
-            active={location.view === "running"}
-            detail={
-              counts
-                ? `${counts.managedGroups} managed · ${counts.detectedServices} detected${projects.error ? " · Last known" : ""}`
-                : unavailableCounts
-            }
-            href={hrefFor({ view: "running" })}
-            icon={ActivityIcon}
-            label="Running"
-          />
+          {scoped && runningLink}
           <NavigationLink
             active={location.view === "machine"}
             href={hrefFor({ view: "machine" })}
@@ -330,6 +384,18 @@ const Navigation = ({
     </Sidebar>
   );
 };
+const MobileSearch = ({ projects }: { projects: SearchCatalog }) => {
+  const { isMobile, openMobile } = useSidebar();
+  if (!isMobile || openMobile) {
+    return null;
+  }
+  return (
+    <SidebarMenu className="mobile-search">
+      <SidebarSearch projects={projects} />
+    </SidebarMenu>
+  );
+};
+
 const titles = {
   activity: "Activity",
   infrastructure: "Infrastructure",
@@ -348,11 +414,29 @@ export const Shell = (props: ShellProps) => {
       return true;
     }
   });
-  const { location, name, children } = props;
+  const { location, name, children, workspace, observation } = props;
+  const tree = workspace?.worktrees.find(
+    (item) => item.id === location.worktree
+  );
+  const branch =
+    tree?.branch ??
+    observation?.worktrees.find((item) => item.id === location.worktree)
+      ?.branch;
+  const group = selectedAppGroup(tree, location.group);
   const scoped =
     Boolean(location.repo) &&
     location.view !== "machine" &&
     location.view !== "running";
+  const pageTitle = branch ?? titles[location.view];
+  useEffect(() => {
+    document.title = [
+      !scoped && location.view === "workspace" ? "Repositories" : pageTitle,
+      scoped ? name : undefined,
+      "BranchBase",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  }, [pageTitle, scoped, name, location.view]);
   return (
     <SidebarProvider
       className="product-shell"
@@ -369,30 +453,65 @@ export const Shell = (props: ShellProps) => {
         }
       }}
     >
+      <a className="skip-navigation" href="#main-content">
+        Skip to content
+      </a>
       <Navigation {...props} />
       <SidebarInset>
         <header className="product-header">
           <SidebarTrigger />
           <nav aria-label="Breadcrumb" className="product-breadcrumb">
-            <a href="/?">All repositories</a>
-            <span aria-hidden="true">/</span>
-            {scoped ? (
-              <a
-                className="product-crumb"
-                href={hrefFor({ repo: location.repo })}
-              >
-                {name ?? "Repository"}
-              </a>
+            <a
+              href="/?"
+              aria-current={
+                !scoped && location.view === "workspace" ? "page" : undefined
+              }
+            >
+              Repositories
+            </a>
+            {scoped && (
+              <>
+                <ChevronRightIcon />
+                <a
+                  className="product-crumb"
+                  href={hrefFor({ repo: location.repo })}
+                >
+                  {name ?? "Repository"}
+                </a>
+              </>
+            )}
+            {branch ? (
+              <>
+                <ChevronRightIcon />
+                <a
+                  className="product-crumb"
+                  href={hrefFor({ repo: location.repo, view: "worktrees" })}
+                >
+                  Worktrees
+                </a>
+                <ChevronRightIcon />
+                <span className="product-crumb">{branch}</span>
+                {(location.panel === "tasks" || group) && (
+                  <>
+                    <ChevronRightIcon />
+                    <span className="product-crumb" aria-current="page">
+                      {location.panel === "tasks" ? "Tasks" : group?.name}
+                    </span>
+                  </>
+                )}
+              </>
             ) : (
-              <span>
-                {location.view === "workspace"
-                  ? "Overview"
-                  : titles[location.view]}
-              </span>
+              location.view !== "workspace" && (
+                <>
+                  <ChevronRightIcon />
+                  <span aria-current="page">{titles[location.view]}</span>
+                </>
+              )
             )}
           </nav>
+          <MobileSearch projects={props.projects} />
         </header>
-        <div className="product-content" id="main-content">
+        <div className="product-content" id="main-content" tabIndex={-1}>
           {children}
         </div>
       </SidebarInset>

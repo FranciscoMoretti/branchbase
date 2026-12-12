@@ -1,14 +1,13 @@
 import {
-  FolderGit2Icon,
+  CircleAlertIcon,
+  GitBranchIcon,
   MoreHorizontalIcon,
   PlusIcon,
   ListFilterIcon,
 } from "lucide-react";
 import { useState } from "react";
-import type { ReactNode } from "react";
 
 import type { ProjectOverview } from "../../project/catalog-contract";
-import { appGroupIsRunning } from "../../project/worktree-status-contract";
 import { Button } from "../components/ui/button";
 import {
   Dialog,
@@ -26,7 +25,6 @@ import {
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "../components/ui/dropdown-menu";
 import { useCommand } from "../mutations";
@@ -34,6 +32,8 @@ import { FormFeedback, QueryContent } from "./async-state";
 import { hrefFor, useProjects } from "./data";
 import { DiscoveryDialog } from "./discovery-dialog";
 import { DiskUsageMetric } from "./disk-usage-metric";
+import { InventoryTable } from "./inventory-table";
+import type { InventoryItem } from "./inventory-table";
 import { ServiceLink, ServiceOverflow } from "./observed-project-page";
 import {
   AppLink,
@@ -41,48 +41,28 @@ import {
   countLabel,
   PageHeading,
   ResourceUsage,
+  RepositoryIcon,
   Search,
   Status,
 } from "./primitives";
-import { projectIsActive, selectProjects } from "./project-list";
-import type { ProjectFilter, ProjectSort } from "./project-list";
+import {
+  projectDiskUsage,
+  projectIsActive,
+  selectProjects,
+} from "./project-list";
+import type { ProjectFilter } from "./project-list";
 import { runtimeCounts } from "./runtime-counts";
-import { runtimeSummary } from "./runtime-summary";
+import { needsConfiguration, worktreeNeedsAttention } from "./runtime-summary";
 
 export { projectIsActive } from "./project-list";
 
-const attentionHref = (
-  repo: string,
-  worktree: {
-    id: string;
-    primaryAppGroup: string;
-    configuration: { trusted: boolean };
-  }
-): string =>
-  hrefFor({
-    group: worktree.primaryAppGroup,
-    panel: worktree.configuration.trusted ? "logs" : "configuration",
-    repo,
-    worktree: worktree.id,
-  });
-const projectSummary = (
-  project: ProjectOverview,
-  active: number,
-  detected: number
-) => {
-  if (project.workspace) {
-    return `${countLabel(project.workspace.worktrees.length, "worktree")} · ${active} active · ${countLabel(project.workspace.globalRunningCount, "group")} running`;
-  }
-  if (project.observation) {
-    return `${countLabel(project.observation.worktrees.length, "worktree")} · ${countLabel(detected, "service")} detected`;
-  }
-  return "Inspection unavailable";
-};
 const projectStateLabel = (project: ProjectOverview) => {
   if (projectIsActive(project)) {
-    return "Services running";
+    return project.workspace?.globalRunningCount
+      ? "Managed · Running"
+      : "Detected · Running";
   }
-  return project.workspace ? "All stopped" : "Observing";
+  return project.workspace ? "Stopped" : "Observing";
 };
 const projectResources = (project: ProjectOverview) =>
   project.workspace?.resources ?? project.observation?.resources;
@@ -100,7 +80,12 @@ const attentionNotice = (
   }
   if (warning) {
     return {
-      href: attentionHref(project.path, warning),
+      href: hrefFor({
+        group: warning.primaryAppGroup,
+        panel: needsConfiguration(warning) ? "configuration" : "logs",
+        repo: project.path,
+        worktree: warning.id,
+      }),
       label: warning.configuration.trusted
         ? `Needs attention · ${warning.branch}`
         : "Review commands",
@@ -109,76 +94,71 @@ const attentionNotice = (
   return null;
 };
 
-const emptyProjectMessage = (
-  project: ProjectOverview,
-  hasWorkspace: boolean,
-  detectedCount: number
-): ReactNode => {
-  if (project.pins.length > 0 || !hasWorkspace || detectedCount > 0) {
-    return null;
-  }
-  return (
-    <span className="product-muted">Pin app links from an environment</span>
-  );
-};
+const externalServices = (project: ProjectOverview) =>
+  project.observation?.worktrees.flatMap((worktree) =>
+    worktree.services
+      .filter((service) => !service.managed)
+      .map((service) => ({ ...service, branch: worktree.branch }))
+  ) ?? [];
 
-const ProjectRow = ({ project }: { project: ProjectOverview }) => {
+const projectAttention = (project: ProjectOverview) => {
+  const warning = project.workspace?.worktrees.find(worktreeNeedsAttention);
+  return attentionNotice(project, warning);
+};
+const treeLabel = (count?: number) => (count === 1 ? "worktree" : "worktrees");
+type ProjectDialogKind = "pins" | "remove" | "details";
+const projectRow = (
+  project: ProjectOverview,
+  open: (dialog: ProjectDialogKind) => void
+): InventoryItem => {
   const { workspace } = project;
-  const detected =
-    project.observation?.worktrees.flatMap((worktree) =>
-      worktree.services
-        .filter((service) => !service.managed)
-        .map((service) => ({ ...service, branch: worktree.branch }))
-    ) ?? [];
-  const pins = useCommand("save-project");
-  const remove = useCommand("remove-project");
-  const [dialog, setDialog] = useState<"pins" | "remove" | null>(null);
-  const active =
-    workspace?.worktrees.filter((worktree) =>
-      worktree.appGroups.some(appGroupIsRunning)
-    ).length ?? 0;
-  const warning = workspace?.worktrees.find(
-    (worktree) =>
-      worktree.configuration.error ||
-      !worktree.configuration.trusted ||
-      runtimeSummary(worktree).value === "partial"
-  );
-  const attention = attentionNotice(project, warning);
-  return (
-    <article className="product-project-row">
-      <FolderGit2Icon className="product-project-icon" />
-      <div className="product-project-identity">
-        <a href={hrefFor({ repo: project.path })}>{project.name}</a>
-        <span className="product-muted" title={project.path}>
-          {project.path}
-        </span>
+  const detected = externalServices(project);
+  const treeCount =
+    workspace?.worktrees.length ?? project.observation?.worktrees.length;
+  const attention = projectAttention(project);
+  return {
+    actions: (
+      <div className="product-actions">
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            render={
+              <Button
+                aria-label={`Actions for ${project.name}`}
+                size="icon-sm"
+                variant="ghost"
+              />
+            }
+          >
+            <MoreHorizontalIcon />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent>
+            <DropdownMenuGroup>
+              <DropdownMenuItem onClick={() => open("details")}>
+                Repository details
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onClick={() => {
+                  open("pins");
+                }}
+              >
+                Manage pinned apps ({project.pins.length})
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onClick={() => {
+                  open("remove");
+                }}
+              >
+                Remove from BranchBase…
+              </DropdownMenuItem>
+            </DropdownMenuGroup>
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
+    ),
+    disk: projectDiskUsage(project),
+    id: project.path,
+    links: (
       <div className="product-project-summary">
-        <div className="flex flex-wrap gap-x-3 gap-y-1">
-          <DiskUsageMetric usage={project.disk} aggregate />
-          <ResourceUsage usage={projectResources(project)} />
-        </div>
-        <span>{projectSummary(project, active, detected.length)}</span>
-        <span
-          className="product-muted"
-          title="Most recent recorded app or service start across this repository's worktrees"
-        >
-          {project.lastStartedAt ? (
-            <>
-              Last started{" "}
-              <time dateTime={project.lastStartedAt}>
-                {new Date(project.lastStartedAt).toLocaleString([], {
-                  day: "numeric",
-                  hour: "2-digit",
-                  minute: "2-digit",
-                  month: "short",
-                })}
-              </time>
-            </>
-          ) : (
-            "No recorded starts"
-          )}
-        </span>
         <div className="product-actions">
           {project.pins.slice(0, 2).map((pin) => {
             const worktree = workspace?.worktrees.find(
@@ -200,8 +180,7 @@ const ProjectRow = ({ project }: { project: ProjectOverview }) => {
           {project.pins.length > 2 ? (
             <Button
               onClick={() => {
-                pins.reset();
-                setDialog("pins");
+                open("pins");
               }}
               size="sm"
               variant="link"
@@ -215,310 +194,380 @@ const ProjectRow = ({ project }: { project: ProjectOverview }) => {
               key={`${service.pid}:${service.port}`}
             >
               <ServiceLink service={service} />
-              <small>{service.branch}</small>
+              <small title={service.branch}>{service.branch}</small>
             </span>
           ))}
           <ServiceOverflow services={detected.slice(2)} />
-          {emptyProjectMessage(project, Boolean(workspace), detected.length)}
         </div>
       </div>
+    ),
+    name: project.name,
+    path: project.path,
+    repository: (
+      <div className="inventory-repo">
+        <RepositoryIcon name={project.name} />
+        <div className="product-project-identity">
+          <a href={hrefFor({ repo: project.path })} title={project.path}>
+            {project.name}
+          </a>
+        </div>
+      </div>
+    ),
+    started: project.lastStartedAt,
+    status: project.error ?? attention?.label ?? projectStateLabel(project),
+    statusCell: (
       <div className="product-project-condition">
         {project.error ? (
           <span className="product-warning">{project.error}</span>
         ) : null}
         {!project.error && attention ? (
           <a className="product-warning" href={attention.href}>
+            <CircleAlertIcon aria-hidden="true" />
             {attention.label}
           </a>
         ) : null}
         {project.error || attention ? null : (
           <Status
             label={projectStateLabel(project)}
-            value={active || detected.length ? "running" : "stopped"}
+            value={projectIsActive(project) ? "running" : "stopped"}
           />
         )}
       </div>
-      <div className="product-actions">
-        <DropdownMenu>
-          <DropdownMenuTrigger
-            render={
-              <Button
-                aria-label={`Actions for ${project.name}`}
-                size="icon-sm"
-                variant="ghost"
-              />
-            }
-          >
-            <MoreHorizontalIcon />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent>
-            <DropdownMenuGroup>
-              <DropdownMenuItem
-                onClick={() => {
-                  pins.reset();
-                  setDialog("pins");
-                }}
-              >
-                Manage pinned apps ({project.pins.length})
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                onClick={() => {
-                  remove.reset();
-                  setDialog("remove");
-                }}
-              >
-                Remove from BranchBase…
-              </DropdownMenuItem>
-            </DropdownMenuGroup>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </div>
-      <Dialog
-        onOpenChange={(open) => {
-          if (!open && !pins.isPending && !remove.isPending) {
-            setDialog(null);
-          }
-        }}
-        open={dialog !== null}
+    ),
+    treeLink: (
+      <a
+        className="repository-tree-count"
+        href={hrefFor({ repo: project.path, view: "worktrees" })}
+        aria-label={`Open worktrees in ${project.name}`}
       >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>
-              {dialog === "pins" ? "Pinned apps" : `Remove ${project.name}?`}
-            </DialogTitle>
-            <DialogDescription>
-              {dialog === "pins"
-                ? "Pinned links are qualified by worktree. Only ready apps can be opened."
-                : "Repository files and worktrees remain on disk. BranchBase checks for owned resources before removing this project from the list."}
-            </DialogDescription>
-          </DialogHeader>
-          <FormFeedback error={dialog === "pins" ? pins.error : remove.error} />
-          {dialog === "pins" ? (
-            <div>
-              {project.pins.map((pin, index) => {
-                const worktree = workspace?.worktrees.find(
-                  (item) => item.id === pin.worktreeId
-                );
-                const app = worktree?.appGroups
-                  .find((group) => group.id === pin.groupId)
-                  ?.apps.find((item) => item.id === pin.appId);
-                return (
-                  <div
-                    className="product-setting-row"
-                    key={`${pin.worktreeId}:${pin.groupId}:${pin.appId}`}
-                  >
-                    <div>
-                      {app ? (
-                        <AppLink app={app} />
-                      ) : (
-                        <span>{pin.appId} · Unavailable</span>
-                      )}
-                      <p className="product-muted">
-                        {worktree?.branch ?? "Worktree no longer available"}
-                      </p>
-                    </div>
-                    <Button
-                      aria-label={`Unpin ${app?.label ?? pin.appId}`}
-                      disabled={pins.isPending}
-                      onClick={() =>
-                        pins.mutate({
-                          pins: project.pins.filter(
-                            (_, position) => position !== index
-                          ),
-                          repoPath: project.path,
-                        })
-                      }
-                      variant="ghost"
-                    >
-                      Unpin
-                    </Button>
-                  </div>
-                );
-              })}
-              {project.pins.length === 0 ? (
-                <p className="product-muted">
-                  Pin an app from its group details.
-                </p>
-              ) : null}
+        <GitBranchIcon />
+        {treeCount ?? "—"}{" "}
+        <span className="md:sr-only">{treeLabel(treeCount)}</span>
+      </a>
+    ),
+    usage: projectResources(project),
+    worktrees: treeCount,
+  };
+};
+
+const ProjectDialog = ({
+  project,
+  dialog,
+  close,
+}: {
+  project: ProjectOverview;
+  dialog: ProjectDialogKind;
+  close: () => void;
+}) => {
+  const { workspace } = project;
+  const pins = useCommand("save-project");
+  const remove = useCommand("remove-project");
+  return (
+    <Dialog
+      onOpenChange={(open) => {
+        if (!open && !pins.isPending && !remove.isPending) {
+          close();
+        }
+      }}
+      open
+    >
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>
+            {
+              {
+                details: project.name,
+                pins: "Pinned apps",
+                remove: `Remove ${project.name}?`,
+              }[dialog]
+            }
+          </DialogTitle>
+          <DialogDescription>
+            {
+              {
+                details: project.path,
+                pins: "Pinned links are qualified by worktree. Only ready apps can be opened.",
+                remove:
+                  "Repository files and worktrees stay on disk. Stop owned resources before removing this repository.",
+              }[dialog]
+            }
+          </DialogDescription>
+        </DialogHeader>
+        <FormFeedback error={dialog === "pins" ? pins.error : remove.error} />
+        {dialog === "details" && (
+          <div className="product-settings-panel">
+            <div className="product-actions">
+              <DiskUsageMetric usage={projectDiskUsage(project)} aggregate />
+              <ResourceUsage usage={projectResources(project)} />
             </div>
-          ) : (
-            <DialogFooter>
-              <Button
-                disabled={remove.isPending}
-                onClick={() => setDialog(null)}
-                variant="outline"
-              >
-                Cancel
-              </Button>
-              <Button
-                disabled={remove.isPending}
-                onClick={async () => {
-                  try {
-                    await remove.mutateAsync({
-                      repoPath: project.path,
-                    });
-                    setDialog(null);
-                  } catch {
-                    /* The dialog presents the error. */
-                  }
-                }}
-              >
-                Remove project
-              </Button>
-            </DialogFooter>
-          )}
-        </DialogContent>
-      </Dialog>
-    </article>
+            <div className="product-setting-row">
+              <span>Last started</span>
+              <span>
+                {project.lastStartedAt
+                  ? new Date(project.lastStartedAt).toLocaleString()
+                  : "No recorded starts"}
+              </span>
+            </div>
+          </div>
+        )}
+        {dialog === "pins" && (
+          <div>
+            {project.pins.map((pin, index) => {
+              const worktree = workspace?.worktrees.find(
+                (item) => item.id === pin.worktreeId
+              );
+              const app = worktree?.appGroups
+                .find((group) => group.id === pin.groupId)
+                ?.apps.find((item) => item.id === pin.appId);
+              return (
+                <div
+                  className="product-setting-row"
+                  key={`${pin.worktreeId}:${pin.groupId}:${pin.appId}`}
+                >
+                  <div>
+                    {app ? (
+                      <AppLink app={app} />
+                    ) : (
+                      <span>{pin.appId} · Unavailable</span>
+                    )}
+                    <p className="product-muted">
+                      {worktree?.branch ?? "Worktree no longer available"}
+                    </p>
+                  </div>
+                  <Button
+                    aria-label={`Unpin ${app?.label ?? pin.appId}`}
+                    disabled={pins.isPending}
+                    onClick={() =>
+                      pins.mutate({
+                        pins: project.pins.filter(
+                          (_, position) => position !== index
+                        ),
+                        repoPath: project.path,
+                      })
+                    }
+                    variant="ghost"
+                  >
+                    Unpin
+                  </Button>
+                </div>
+              );
+            })}
+            {project.pins.length === 0 ? (
+              <p className="product-muted">
+                Pin an app from its group details.
+              </p>
+            ) : null}
+          </div>
+        )}
+        {dialog === "remove" && (
+          <DialogFooter>
+            <Button
+              disabled={remove.isPending}
+              onClick={close}
+              variant="outline"
+            >
+              Cancel
+            </Button>
+            <Button
+              disabled={remove.isPending}
+              onClick={async () => {
+                try {
+                  await remove.mutateAsync({
+                    repoPath: project.path,
+                  });
+                  close();
+                } catch {
+                  /* The dialog presents the error. */
+                }
+              }}
+              variant="destructive"
+            >
+              Remove project
+            </Button>
+          </DialogFooter>
+        )}
+      </DialogContent>
+    </Dialog>
   );
 };
 const projectsSummary = (projects: ProjectOverview[]) => {
+  if (!projects.length) {
+    return;
+  }
   const { managedGroups, detectedServices } = runtimeCounts(projects);
-  return `${`${projects.length} ${projects.length === 1 ? "repository" : "repositories"}`} · ${countLabel(managedGroups, "managed group")} running · ${countLabel(detectedServices, "detected service")}`;
+  return [
+    `${projects.length} ${projects.length === 1 ? "repository" : "repositories"}`,
+    countLabel(managedGroups, "running group"),
+    countLabel(detectedServices, "detected service"),
+  ].join(" · ");
 };
+const ProjectToolbar = ({
+  search,
+  setSearch,
+  filter,
+  setFilter,
+}: {
+  search: string;
+  setSearch: (value: string) => void;
+  filter: ProjectFilter;
+  setFilter: (value: ProjectFilter) => void;
+}) => (
+  <>
+    <Search
+      onChange={setSearch}
+      placeholder="Search repositories…"
+      value={search}
+    />
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        render={
+          <Button
+            aria-label="Filter repositories"
+            variant={filter === "all" ? "outline" : "secondary"}
+            size="sm"
+          >
+            <ListFilterIcon />{" "}
+            {
+              {
+                all: "Filters",
+                attention: "Needs attention",
+                running: "Running",
+                stopped: "Stopped",
+              }[filter]
+            }
+          </Button>
+        }
+      />
+      <DropdownMenuContent align="end" className="w-56">
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>Filter by</DropdownMenuLabel>
+          <DropdownMenuRadioGroup
+            value={filter}
+            onValueChange={(value) => {
+              if (
+                value === "all" ||
+                value === "running" ||
+                value === "stopped" ||
+                value === "attention"
+              ) {
+                setFilter(value);
+              }
+            }}
+          >
+            <DropdownMenuRadioItem closeOnClick value="all">
+              All repositories
+            </DropdownMenuRadioItem>
+            <DropdownMenuRadioItem closeOnClick value="running">
+              Running
+            </DropdownMenuRadioItem>
+            <DropdownMenuRadioItem closeOnClick value="stopped">
+              Stopped
+            </DropdownMenuRadioItem>
+            <DropdownMenuRadioItem closeOnClick value="attention">
+              Needs attention
+            </DropdownMenuRadioItem>
+          </DropdownMenuRadioGroup>
+        </DropdownMenuGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  </>
+);
 export const ProjectsPage = () => {
   const projects = useProjects();
   const [search, setSearch] = useState("");
   const [add, setAdd] = useState<"project" | "folder" | null>(null);
   const [filter, setFilter] = useState<ProjectFilter>("all");
-  const [sort, setSort] = useState<ProjectSort>("started");
+  const [dialog, setDialog] = useState<{
+    path: string;
+    kind: ProjectDialogKind;
+  } | null>(null);
+  const selected = projects.data?.find((item) => item.path === dialog?.path);
   const unavailableSummary = projects.error
     ? "Project summary unavailable"
     : "Loading project summary…";
-  const items = selectProjects(projects.data ?? [], search, filter, sort);
+  const items = selectProjects(projects.data ?? [], search, filter, "priority");
   return (
     <>
       <PageHeading
-        description="Local codebases and what they have running"
+        description={
+          projects.data === undefined
+            ? unavailableSummary
+            : projectsSummary(projects.data)
+        }
         title="Repositories"
       >
-        <a className="product-link" href={hrefFor({ view: "machine" })}>
-          Development folders
-        </a>
-      </PageHeading>
-
-      <p className="product-muted">
-        {projects.data === undefined
-          ? unavailableSummary
-          : projectsSummary(projects.data)}
-      </p>
-      <div className="my-6 flex flex-wrap items-center gap-3">
-        <div className="min-w-48 flex-1 [&>div]:w-full">
-          <Search
-            onChange={setSearch}
-            placeholder="Search repositories…"
-            value={search}
-          />
-        </div>
-        <DropdownMenu>
-          <DropdownMenuTrigger
-            render={
-              <Button
-                aria-label="Filter and sort repositories"
-                variant={filter === "all" ? "outline" : "secondary"}
-                size="icon"
-              >
-                <ListFilterIcon />
-              </Button>
-            }
-          />
-          <DropdownMenuContent align="end" className="w-56">
-            <DropdownMenuGroup>
-              <DropdownMenuLabel>Filter by</DropdownMenuLabel>
-              <DropdownMenuRadioGroup
-                value={filter}
-                onValueChange={(value) => {
-                  if (
-                    value === "all" ||
-                    value === "running" ||
-                    value === "stopped" ||
-                    value === "attention"
-                  ) {
-                    setFilter(value);
-                  }
-                }}
-              >
-                <DropdownMenuRadioItem value="all">
-                  All repositories
-                </DropdownMenuRadioItem>
-                <DropdownMenuRadioItem value="running">
-                  Running
-                </DropdownMenuRadioItem>
-                <DropdownMenuRadioItem value="stopped">
-                  Stopped
-                </DropdownMenuRadioItem>
-                <DropdownMenuRadioItem value="attention">
-                  Needs attention
-                </DropdownMenuRadioItem>
-              </DropdownMenuRadioGroup>
-            </DropdownMenuGroup>
-            <DropdownMenuSeparator />
-            <DropdownMenuGroup>
-              <DropdownMenuLabel>Sort by</DropdownMenuLabel>
-              <DropdownMenuRadioGroup
-                value={sort}
-                onValueChange={(value) => {
-                  if (value === "started" || value === "name") {
-                    setSort(value);
-                  }
-                }}
-              >
-                <DropdownMenuRadioItem value="started">
-                  Last started
-                </DropdownMenuRadioItem>
-                <DropdownMenuRadioItem value="name">
-                  Name (A–Z)
-                </DropdownMenuRadioItem>
-              </DropdownMenuRadioGroup>
-            </DropdownMenuGroup>
-          </DropdownMenuContent>
-        </DropdownMenu>
         <Button onClick={() => setAdd("project")}>
-          <PlusIcon data-icon="inline-start" />
-          Add repository
+          <PlusIcon data-icon="inline-start" /> Add repository
         </Button>
-      </div>
-      {search || filter !== "all" ? (
-        <div className="mb-4 flex items-center gap-3">
-          {projects.data === undefined ? null : (
-            <output className="product-muted">
-              {items.length} matching{" "}
-              {items.length === 1 ? "repository" : "repositories"}
-            </output>
-          )}
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => {
-              setSearch("");
-              setFilter("all");
-            }}
-          >
-            Clear filters
-          </Button>
-        </div>
-      ) : null}
+      </PageHeading>
       <QueryContent label="Projects" query={projects}>
-        <div className="product-project-list">
-          {items.map((project) => (
-            <ProjectRow key={project.path} project={project} />
-          ))}
-        </div>
-        {items.length === 0 ? (
-          <Blank
-            description={
-              search || filter !== "all"
-                ? "Try another search or choose All to see your saved projects."
-                : "Add an existing repository to manage its worktrees and apps."
-            }
-            title={
-              search || filter !== "all"
-                ? "No matching repositories"
-                : "No repositories yet"
-            }
-          />
-        ) : null}
+        <InventoryTable
+          rows={items.map((project) =>
+            projectRow(project, (kind) =>
+              setDialog({ kind, path: project.path })
+            )
+          )}
+          toolbar={
+            projects.data?.length ? (
+              <ProjectToolbar
+                search={search}
+                setSearch={setSearch}
+                filter={filter}
+                setFilter={setFilter}
+              />
+            ) : null
+          }
+          feedback={
+            search || filter !== "all" ? (
+              <div className="mb-4 flex items-center gap-3">
+                {projects.data === undefined ? null : (
+                  <output className="product-muted">
+                    {items.length} matching{" "}
+                    {items.length === 1 ? "repository" : "repositories"}
+                  </output>
+                )}
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setSearch("");
+                    setFilter("all");
+                  }}
+                >
+                  Clear filters
+                </Button>
+              </div>
+            ) : null
+          }
+          empty={
+            <Blank
+              description={
+                search || filter !== "all"
+                  ? "Try another search or choose All to see your saved projects."
+                  : "Add an existing repository to manage its worktrees and apps."
+              }
+              title={
+                search || filter !== "all"
+                  ? "No matching repositories"
+                  : "No repositories yet"
+              }
+            >
+              {!search && filter === "all" && (
+                <Button onClick={() => setAdd("folder")} variant="outline">
+                  Discover a development folder
+                </Button>
+              )}
+            </Blank>
+          }
+        />
       </QueryContent>
+      {dialog && selected && (
+        <ProjectDialog
+          project={selected}
+          dialog={dialog.kind}
+          close={() => setDialog(null)}
+        />
+      )}
       {add ? (
         <DiscoveryDialog initialKind={add} onClose={() => setAdd(null)} />
       ) : null}

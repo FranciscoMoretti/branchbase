@@ -6,6 +6,7 @@ import type {
   WorkspaceSnapshot,
   WorktreeSnapshot,
 } from "../../project/worktree-status-contract";
+import { BranchBaseApiError } from "../api";
 import { DeleteWorktreeDialog } from "../components/delete-worktree-dialog";
 import { RepositoryTrustDialog } from "../components/repository-trust-dialog";
 import { Button } from "../components/ui/button";
@@ -19,10 +20,36 @@ import {
 } from "../components/ui/dialog";
 import { useRepositoryTrust } from "../use-repository-trust";
 import { useWorktreeCommandActions } from "../use-worktree-command-actions";
+import { ActionFeedback } from "./async-state";
 import type { GroupControls } from "./environment-list";
-import { ErrorNotice } from "./primitives";
+import { hrefFor } from "./location";
 
 /** Shared command lifecycle for repository and cross-repository worktree lists. */
+const portFailureRoute = (
+  commands: ReturnType<typeof useWorktreeCommandActions>["commands"]
+) => {
+  const failed = [
+    commands.startApps,
+    commands.restartApps,
+    commands.retryApps,
+  ].find((command) => command.error && command.error === commands.error);
+  const input = failed?.variables;
+  if (
+    !(
+      input?.worktreeId &&
+      failed?.error instanceof BranchBaseApiError &&
+      failed.error.code === "port-occupied"
+    )
+  ) {
+    return;
+  }
+  return `${hrefFor({
+    group: input.appGroupName,
+    panel: "configuration",
+    repo: input.repoPath,
+    worktree: input.worktreeId,
+  })}#local-ports`;
+};
 export const useWorktreeControls = ({
   data,
   onInspect,
@@ -60,6 +87,7 @@ export const useWorktreeControls = ({
       ) ||
       actions.appGroupActionBlocked(worktree.id, group.id),
     inspect: onInspect,
+    progress: actions.operationLabel,
     restart: (worktree, group) => {
       if (consumers(group).length > 1) {
         setShared({ group, restart: true, worktree });
@@ -75,7 +103,12 @@ export const useWorktreeControls = ({
           // Trust approval does not need a follow-up action.
         },
         {
-          approvals: [{ fingerprint: worktree.configuration.trustFingerprint }],
+          approvals: [
+            {
+              fingerprint: worktree.configuration.trustFingerprint,
+              worktreeId: worktree.id,
+            },
+          ],
           commands: worktree.configuration.trustCommands,
           trusted: false,
         }
@@ -88,12 +121,25 @@ export const useWorktreeControls = ({
       }
     },
   };
+  const sources = trust.approvals.map((approval) => {
+    const tree = data.worktrees.find((item) => item.id === approval.worktreeId);
+    return {
+      approved: tree ? tree.configuration.trusted : data.trusted,
+      directory: tree?.path ?? data.repoPath,
+      fingerprint: approval.fingerprint,
+      label: tree ? tree.branch : "Project default",
+      path: tree?.configuration.path ?? data.projectDefaultConfigPath,
+    };
+  });
   return {
     actions,
     controls,
     feedback: (
       <>
-        <ErrorNotice error={actions.commands.error} />
+        <ActionFeedback
+          error={actions.commands.error}
+          recoveryHref={portFailureRoute(actions.commands)}
+        />
         {deleting ? (
           <DeleteWorktreeDialog
             mutation={actions.commands.deleteWorktree}
@@ -107,6 +153,7 @@ export const useWorktreeControls = ({
           <RepositoryTrustDialog
             actionLabel={trust.actionLabel}
             commands={trust.commands}
+            sources={sources}
             error={actions.commands.trustRepository.error}
             onClose={trust.handleDismiss}
             onTrust={() =>
@@ -134,12 +181,12 @@ export const useWorktreeControls = ({
             <DialogContent>
               <DialogHeader>
                 <DialogTitle>
-                  {shared.restart ? "Restart" : "Stop"}{" "}
-                  {shared.group.instance.name}?
+                  {shared.restart ? "Restart" : "Stop"} {shared.group.name} (
+                  {shared.group.instance.name})?
                 </DialogTitle>
                 <DialogDescription>
-                  {consumers(shared.group).length} worktrees select this
-                  instance. Their connections may be interrupted.{" "}
+                  {data.repoName} · {consumers(shared.group).length} worktrees
+                  select this instance. Their connections may be interrupted.{" "}
                   {shared.group.stop === "command"
                     ? "The configured Stop command will run."
                     : "The managed process will be stopped."}
@@ -164,8 +211,8 @@ export const useWorktreeControls = ({
                     setShared(null);
                   }}
                 >
-                  {shared.restart ? "Restart" : "Stop"}{" "}
-                  {shared.group.instance.name}
+                  {shared.restart ? "Restart" : "Stop"} {shared.group.name} (
+                  {shared.group.instance.name})
                 </Button>
               </DialogFooter>
             </DialogContent>

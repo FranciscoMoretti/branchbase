@@ -21,6 +21,14 @@ const AppHealthSchema = z.enum(["not-running", "partially-running", "running"]);
 
 export const AppEndpointSnapshotSchema = z.strictObject({
   directUrl: z.string().nullable(),
+  foreignListeners: z
+    .array(
+      z.strictObject({
+        name: z.string().nullable(),
+        pid: z.number().int().positive(),
+      })
+    )
+    .optional(),
   host: z.string().optional(),
   id: z.string(),
   label: z.string(),
@@ -142,6 +150,16 @@ export const WorkspaceSnapshotSchema = z.strictObject({
         observations: z.record(
           z.string(),
           z.object({
+            consumerRuns: z
+              .array(
+                z.object({
+                  groupId: z.string(),
+                  instanceId: z.string(),
+                  repoPath: z.string(),
+                  worktreePath: z.string(),
+                })
+              )
+              .optional(),
             consumers: z.number(),
             health: z.enum(["running", "partially-running", "not-running"]),
             manual: z.boolean(),

@@ -1,5 +1,6 @@
 import type { UseMutationResult } from "@tanstack/react-query";
 import { useState } from "react";
+import { toast } from "sonner";
 
 import type {
   BranchBaseCommandInput,
@@ -33,7 +34,12 @@ export const DeleteWorktreeDialog = ({
   >;
   onClose: () => void;
   repoPath: string;
-  worktree: { id: string; path: string; primaryAppGroup?: string };
+  worktree: {
+    branch: string;
+    id: string;
+    path: string;
+    primaryAppGroup?: string;
+  };
   disk?: DiskUsage;
 }) => {
   const [message, setMessage] = useState<string | null>(null);
@@ -45,6 +51,7 @@ export const DeleteWorktreeDialog = ({
         repoPath,
         worktreeId: worktree.id,
       });
+      toast.success("Removed worktree", { description: worktree.branch });
       onClose();
     } catch (error) {
       setMessage(
@@ -61,14 +68,16 @@ export const DeleteWorktreeDialog = ({
       }}
       open
     >
-      <AlertDialogContent>
+      <AlertDialogContent className="max-h-[calc(100dvh-2rem)] min-w-0 overflow-y-auto wrap-anywhere">
         <AlertDialogHeader>
           <AlertDialogTitle>Delete worktree?</AlertDialogTitle>
           <AlertDialogDescription>
-            Remove this linked Git worktree from the repository.
+            Remove the linked checkout for <strong>{worktree.branch}</strong>.
           </AlertDialogDescription>
         </AlertDialogHeader>
-        <code className="path-callout">{worktree.path}</code>
+        <code className="path-callout whitespace-pre-wrap">
+          {worktree.path}
+        </code>
         {disk?.bytes !== null && disk?.bytes !== undefined ? (
           <p className="text-sm">
             Disk: {formatBytes(disk.bytes)} measured. Space freed may be lower

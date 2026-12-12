@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 
 import type { ProjectOverview } from "../../project/catalog-contract";
-import { selectProjects } from "./project-list";
+import { projectDiskUsage, selectProjects } from "./project-list";
 import { worktree } from "./test-fixtures";
 
 const project = (name: string, addedAt: string): ProjectOverview => ({
@@ -73,4 +73,20 @@ test("detected services count as running for filtering and ordering", () => {
   expect(selectProjects([alpha, running], "", "running", "name")).toEqual([
     running,
   ]);
+});
+
+test("repository disk usage falls back to the observed measurement", () => {
+  const item = project("Observed", alpha.addedAt);
+  if (!item.observation) {
+    throw new Error("Missing fixture observation");
+  }
+  item.observation.disk = {
+    bytes: 123,
+    error: null,
+    measuredAt: null,
+    state: "ready",
+  };
+  expect(projectDiskUsage(item)?.bytes).toBe(123);
+  item.disk = { ...item.observation.disk, bytes: 0 };
+  expect(projectDiskUsage(item)?.bytes).toBe(0);
 });

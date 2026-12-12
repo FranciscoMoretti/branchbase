@@ -183,11 +183,35 @@ const Sidebar = ({
     return (
       <Sheet open={openMobile} onOpenChange={setOpenMobile} {...props}>
         <SheetContent
+          initialFocus={() =>
+            document.querySelector<HTMLButtonElement>(
+              '[data-mobile="true"] button[aria-label="Close navigation"]'
+            )
+          }
+          onKeyDownCapture={(event) => {
+            if (
+              event.key === "Escape" &&
+              event.target instanceof Element &&
+              event.target.closest(
+                '[role="dialog"], [role="menu"], [role="listbox"]'
+              ) === event.currentTarget
+            ) {
+              event.preventDefault();
+              event.stopPropagation();
+              setOpenMobile(false);
+            }
+          }}
+          closeLabel="Close navigation"
+          finalFocus={() =>
+            document.querySelector<HTMLButtonElement>(
+              '[data-slot="sidebar-trigger"]'
+            )
+          }
           dir={dir}
           data-sidebar="sidebar"
           data-slot="sidebar"
           data-mobile="true"
-          className="bg-sidebar text-sidebar-foreground w-(--sidebar-width) p-0 [&>button]:hidden"
+          className="bg-sidebar text-sidebar-foreground w-(--sidebar-width) p-0 [&>button]:z-10"
           style={
             {
               "--sidebar-width": SIDEBAR_WIDTH_MOBILE,

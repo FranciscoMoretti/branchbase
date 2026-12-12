@@ -191,6 +191,24 @@ test("profile application is atomic for foreign listeners, other worktree reserv
     const [main, feature] = f.targets;
     await f.runtime.selectEndpointProfile(main, null);
     const before = f.endpoints(main);
+    const assignedPort = required(before[0].port);
+    const occupied = f.runtime.inspect(main, {
+      listenerNames: new Map([[1234, "fixture-server"]]),
+      pidsByPort: new Map([[assignedPort, new Set([1234])]]),
+    });
+    expect(
+      occupied.apps.find((app) => app.port === assignedPort)?.foreignListeners
+    ).toEqual([{ name: "fixture-server", pid: 1234 }]);
+    expect(occupied.health).toBe("not-running");
+    expect(
+      occupied.apps.find((app) => app.port === assignedPort)?.ownership
+    ).toBe("foreign");
+    expect(
+      f.runtime
+        .inspect(main, { pidsByPort: new Map() })
+        .apps.every((app) => app.ownership === "none")
+    ).toBe(true);
+
     const blocker = await reserveBackingPort(
       new Set(),
       required(f.config.endpointProfiles).local.ports.dev.api

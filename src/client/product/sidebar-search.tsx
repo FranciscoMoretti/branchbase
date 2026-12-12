@@ -131,7 +131,7 @@ export const SidebarSearch = ({ projects }: { projects: SearchCatalog }) => {
           aria-keyshortcuts="Meta+K Control+K"
         >
           <SearchIcon />
-          <span>Find...</span>
+          <span>Quick search</span>
           <kbd className="product-search-shortcut">⌘K</kbd>
         </DialogTrigger>
         <DialogContent

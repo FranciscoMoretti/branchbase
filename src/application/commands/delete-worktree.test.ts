@@ -203,13 +203,13 @@ test("unconfigured worktrees can be removed without forcing Git or deleting thei
     writeFileSync(path.join(linked, "unsaved.txt"), "keep me");
     await expect(
       controller.execute("delete-worktree", { repoPath: root, worktreeId: id })
-    ).rejects.toThrow();
+    ).rejects.toThrow("experiment has local changes");
     expect(existsSync(path.join(linked, "unsaved.txt"))).toBe(true);
     rmSync(path.join(linked, "unsaved.txt"));
     git(root, ["worktree", "lock", linked]);
     await expect(
       controller.execute("delete-worktree", { repoPath: root, worktreeId: id })
-    ).rejects.toThrow();
+    ).rejects.toThrow("experiment is locked");
     git(root, ["worktree", "unlock", linked]);
     await controller.execute("delete-worktree", {
       repoPath: root,

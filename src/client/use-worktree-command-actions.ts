@@ -21,6 +21,12 @@ const APP_GROUP_COMMANDS = new Set([
   "start-apps",
   "stop-apps",
 ]);
+const operationLabels = new Map([
+  ["start-apps", "Starting"],
+  ["stop-apps", "Stopping"],
+  ["restart-apps", "Restarting"],
+  ["retry-apps", "Retrying"],
+]);
 const ALL_APP_GROUP_COMMANDS = new Set([
   "restart-running-apps",
   "start-all-apps",
@@ -41,6 +47,7 @@ export interface PendingCommandScopes {
   allAppGroups: Set<string>;
   appGroups: Map<string, Set<string>>;
   blockedWorktrees: Set<string>;
+  operationLabels: Map<string, string>;
   configSourceWorktrees: Set<string>;
   worktrees: Set<string>;
 }
@@ -107,6 +114,7 @@ export const pendingCommandScopes = (
     appGroups: new Map(),
     blockedWorktrees: new Set(),
     configSourceWorktrees: new Set(),
+    operationLabels: new Map(),
     worktrees: new Set(),
   };
   for (const pending of commands) {
@@ -116,6 +124,13 @@ export const pendingCommandScopes = (
     }
     if (APP_GROUP_COMMANDS.has(pending.command)) {
       addAppGroupScope(scopes, input);
+      const label = operationLabels.get(pending.command);
+      if (label) {
+        scopes.operationLabels.set(
+          JSON.stringify([input.worktreeId, input.appGroupName]),
+          label
+        );
+      }
       continue;
     }
     const worktreeIds = requestedWorktreeIds(input);
@@ -135,16 +150,7 @@ export const pendingCommandScopes = (
   return scopes;
 };
 
-export const useWorktreeCommandActions = ({
-  repoPath,
-  requestRepositoryTrust,
-  worktrees,
-}: {
-  repoPath: string;
-  requestRepositoryTrust: RequestRepositoryTrust;
-  worktrees: WorktreeSnapshot[];
-}) => {
-  const commands = useCommands(repoPath);
+export const usePendingCommandScopes = (repoPath: string) => {
   const pendingCommands = useMutationState<PendingCommand>({
     filters: { mutationKey: ["command"], status: "pending" },
     select: (mutation) => ({
@@ -155,10 +161,49 @@ export const useWorktreeCommandActions = ({
       variables: mutation.state.variables,
     }),
   });
-  const pendingScopes = useMemo(
+  return useMemo(
     () => pendingCommandScopes(pendingCommands, repoPath),
     [pendingCommands, repoPath]
   );
+};
+
+export const groupOperation = (
+  scopes: PendingCommandScopes,
+  worktrees: WorktreeSnapshot[],
+  worktree: WorktreeSnapshot,
+  group: AppGroupSnapshot
+) => {
+  if (!scopes.operationLabels.size) {
+    return;
+  }
+  const label = (id: string) =>
+    scopes.operationLabels.get(JSON.stringify([id, group.id]));
+  const direct = label(worktree.id);
+  if (direct) {
+    return direct;
+  }
+  for (const tree of worktrees) {
+    const operation = label(tree.id);
+    if (
+      operation &&
+      tree.appGroups.some((item) => item.instance.id === group.instance.id)
+    ) {
+      return operation;
+    }
+  }
+};
+
+export const useWorktreeCommandActions = ({
+  repoPath,
+  requestRepositoryTrust,
+  worktrees,
+}: {
+  repoPath: string;
+  requestRepositoryTrust: RequestRepositoryTrust;
+  worktrees: WorktreeSnapshot[];
+}) => {
+  const commands = useCommands(repoPath);
+  const pendingScopes = usePendingCommandScopes(repoPath);
   const appGroupActionPending = useCallback(
     (worktreeId: string, appGroupName: string) =>
       pendingScopes.allAppGroups.has(worktreeId) ||
@@ -451,6 +496,8 @@ export const useWorktreeCommandActions = ({
     commands,
     configSourcePending,
     createAppGroupInstance,
+    operationLabel: (tree: WorktreeSnapshot, group: AppGroupSnapshot) =>
+      groupOperation(pendingScopes, worktrees, tree, group),
     restartAppGroup,
     restartApps,
     retryAppGroup,

@@ -1,10 +1,12 @@
-import { ArrowLeftIcon, DownloadIcon, PinIcon } from "lucide-react";
+import { DownloadIcon, PinIcon } from "lucide-react";
+import type { ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
 
 import { appGroupStatus } from "../../app-group/status";
-import type { CodexIntegrationSnapshot } from "../../codex/codex-integration";
 import type { ProjectOverview } from "../../project/catalog-contract";
+import { appGroupIsRunning } from "../../project/worktree-status-contract";
 import type {
+  AppEndpointSnapshot,
   AppGroupSnapshot,
   WorktreeSnapshot,
 } from "../../project/worktree-status-contract";
@@ -12,6 +14,7 @@ import { AppGroupInstanceControl } from "../components/app-group-instance-contro
 import { Alert, AlertDescription } from "../components/ui/alert";
 import { Button } from "../components/ui/button";
 import { Checkbox } from "../components/ui/checkbox";
+import { Disclosure } from "../components/ui/disclosure";
 import { ScrollArea } from "../components/ui/scroll-area";
 import {
   Table,
@@ -27,10 +30,7 @@ import {
   TabsList,
   TabsTrigger,
 } from "../components/ui/tabs";
-import {
-  CodexTasksSection,
-  WorktreeConfigurationSource,
-} from "../components/worktree-details";
+import { WorktreeConfigurationSource } from "../components/worktree-details";
 import { useLogs } from "../queries";
 import { ActivityPage } from "./activity-page";
 import { QueryContent } from "./async-state";
@@ -53,15 +53,17 @@ import {
 import {
   endpointRuntime,
   groupExecutionLabel,
+  groupRuntimeStatus,
   groupRuntimeReasons,
 } from "./runtime-summary";
+import { alternativePortProfiles } from "./worktree-endpoint-profile";
 
 const RunContext = ({
   group,
-  onTasks,
+  progress,
 }: {
   group: AppGroupSnapshot;
-  onTasks: () => void;
+  progress?: string;
 }) => (
   <div className="product-run-context">
     <ResourceUsage usage={group.resources} />
@@ -70,7 +72,7 @@ const RunContext = ({
     </span>
     <span>
       <span className="product-muted">Execution</span>{" "}
-      {groupExecutionLabel(group)}
+      {progress ?? groupExecutionLabel(group)}
     </span>
     {group.run ? (
       <span>
@@ -80,10 +82,103 @@ const RunContext = ({
         </time>
       </span>
     ) : null}
-    <Button onClick={onTasks} size="sm" variant="link">
-      View worktree tasks
-    </Button>
   </div>
+);
+
+const endpointReadinessLabel = (
+  app: AppEndpointSnapshot,
+  state: ReturnType<typeof endpointRuntime>
+) =>
+  state.value !== "pending" &&
+  app.readiness === "ready" &&
+  app.ownership !== "foreign"
+    ? "Ready"
+    : state.label;
+
+const GroupHeading = ({
+  controls,
+  group,
+  worktree,
+}: {
+  controls: GroupControls;
+  group: AppGroupSnapshot;
+  worktree: WorktreeSnapshot;
+}) => (
+  <PageHeading level={2} title={`${group.name} services`}>
+    <Status
+      {...groupRuntimeStatus(group, controls.progress?.(worktree, group))}
+    />
+    <GroupToggle controls={controls} group={group} worktree={worktree} />
+    {group.external ? null : (
+      <Button
+        disabled={
+          controls.blocked(worktree, group) ||
+          (!group.processRunning && group.health === "not-running") ||
+          group.cleanupOnly
+        }
+        onClick={() => controls.restart(worktree, group)}
+        variant="outline"
+      >
+        Restart
+      </Button>
+    )}
+  </PageHeading>
+);
+
+const GroupRecovery = ({
+  worktree,
+  group,
+  blocked,
+  onRetry,
+  onConfigure,
+}: {
+  group: AppGroupSnapshot;
+  blocked: boolean;
+  worktree: WorktreeSnapshot;
+  onRetry: () => void;
+  onConfigure: () => void;
+}) => (
+  <Alert>
+    <AlertDescription>
+      {groupRuntimeReasons(group).join(" · ")}
+      {group.apps.some((app) => app.ownership === "foreign") && (
+        <div className="port-guidance">
+          <p>
+            Inspect the listener on this Mac. Release its port in the launcher
+            before starting the group again.
+          </p>
+          {group.apps
+            .filter((app) => app.ownership === "foreign" && app.port)
+            .map((app) => (
+              <div className="product-actions" key={app.id}>
+                <p className="basis-full">
+                  {alternativePortProfiles(
+                    worktree,
+                    group.id,
+                    app.id,
+                    app.port
+                  ).join(" · ") ||
+                    "No alternate port profile is configured for this endpoint. Edit its configuration or free the port before retrying."}
+                </p>
+                <code>lsof -nP -iTCP:{app.port} -sTCP:LISTEN</code>
+                <CopyButton
+                  value={`lsof -nP -iTCP:${app.port} -sTCP:LISTEN`}
+                  label={`Copy inspection command for port ${app.port}`}
+                />
+              </div>
+            ))}
+          <Button onClick={() => onConfigure()} variant="outline">
+            Change or inspect ports
+          </Button>
+        </div>
+      )}
+      {appGroupIsRunning(group) && (
+        <Button disabled={blocked} onClick={() => onRetry()} variant="link">
+          Retry readiness and routes
+        </Button>
+      )}
+    </AlertDescription>
+  </Alert>
 );
 
 export const GroupDetails = ({
@@ -93,10 +188,8 @@ export const GroupDetails = ({
   worktree,
   group,
   controls,
-  onBack,
+  profiles,
   project,
-  codex,
-  codexError,
   onCreateInstance,
   onSelectInstance,
   onConfigSource,
@@ -108,15 +201,14 @@ export const GroupDetails = ({
   worktree: WorktreeSnapshot;
   group: AppGroupSnapshot;
   controls: GroupControls;
-  onBack: () => void;
+  profiles?: ReactNode;
   project?: ProjectOverview;
-  codex?: CodexIntegrationSnapshot;
-  codexError: boolean;
   onCreateInstance: (name: string) => Promise<void>;
   onSelectInstance: (id: string) => void;
   onConfigSource: (source: "checkout" | "project-default") => void;
   onClearLogs: () => void;
 }) => {
+  const progress = controls.progress?.(worktree, group);
   const logs = useLogs(repoPath, worktree.id, group.id);
   const save = useProductCommand();
   const [search, setSearch] = useState("");
@@ -132,149 +224,140 @@ export const GroupDetails = ({
   );
   return (
     <>
-      <Button onClick={onBack} variant="ghost">
-        <ArrowLeftIcon />
-        All worktrees
-      </Button>
-      <PageHeading
-        level={2}
-        description={`${worktree.branch} · ${countLabel(group.apps.length, "endpoint")}`}
-        title={`${group.name} services`}
-      >
-        <Status value={appGroupStatus(group)} />
-        <GroupToggle controls={controls} group={group} worktree={worktree} />
-        {group.external ? null : (
-          <Button
-            disabled={
-              controls.blocked(worktree, group) ||
-              (!group.processRunning && group.health === "not-running") ||
-              group.cleanupOnly
-            }
-            onClick={() => controls.restart(worktree, group)}
-            variant="outline"
-          >
-            Restart
-          </Button>
-        )}
-      </PageHeading>
-      <RunContext group={group} onTasks={() => onTabChange("tasks")} />
+      <GroupHeading controls={controls} group={group} worktree={worktree} />
+
       <ErrorNotice error={save.error} />
-      {!group.external && appGroupStatus(group) === "partial" ? (
-        <Alert>
-          <AlertDescription>
-            {groupRuntimeReasons(group).join(" · ")}
-            <Button
-              disabled={controls.blocked(worktree, group)}
-              onClick={() => controls.retry(worktree, group)}
-              variant="link"
-            >
-              Retry readiness and routes
-            </Button>
-          </AlertDescription>
-        </Alert>
-      ) : null}
-      <Table
-        aria-label={`${group.name} endpoints`}
-        containerClassName="product-endpoints"
-        className="min-w-[640px]"
+      {!group.external &&
+        progress !== "Stopping" &&
+        appGroupStatus(group) === "partial" &&
+        !(
+          tab === "configuration" &&
+          group.apps.some((app) => app.ownership === "foreign")
+        ) && (
+          <GroupRecovery
+            worktree={worktree}
+            group={group}
+            blocked={controls.blocked(worktree, group)}
+            onRetry={() => controls.retry(worktree, group)}
+            onConfigure={() => onTabChange("configuration")}
+          />
+        )}
+      <div className="service-shortcuts">
+        {group.apps
+          .filter((app) => progress !== "Stopping" && app.open && app.url)
+          .map((app) => (
+            <AppLink key={app.id} app={app} />
+          ))}
+      </div>
+      <Disclosure
+        className="runtime-disclosure"
+        summary={`Endpoint details · ${countLabel(group.apps.length, "endpoint")}`}
       >
-        <TableHeader>
-          <TableRow>
-            <TableHead scope="col">Endpoint</TableHead>
-            <TableHead scope="col">Readiness</TableHead>
-            <TableHead scope="col">Access</TableHead>
-            <TableHead scope="col">Actions</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {group.apps.map((app) => {
-            const state = endpointRuntime(app, group);
-            const host = app.host?.includes(":")
-              ? `[${app.host}]`
-              : (app.host ?? "127.0.0.1");
-            const address =
-              app.url ??
-              app.directUrl ??
-              (app.port ? `${host}:${app.port}` : "Not allocated");
-            const pin = {
-              appId: app.id,
-              groupId: group.id,
-              worktreeId: worktree.id,
-            };
-            const pinned = project?.pins.some(
-              (item) =>
-                item.appId === pin.appId &&
-                item.groupId === pin.groupId &&
-                item.worktreeId === pin.worktreeId
-            );
-            return (
-              <TableRow key={app.id}>
-                <TableHead scope="row">{app.label}</TableHead>
-                <TableCell>
-                  <Status
-                    label={
-                      app.readiness === "ready" && app.ownership !== "foreign"
-                        ? "Ready"
-                        : state.label
-                    }
-                    value={state.value}
-                  />
-                </TableCell>
-                <TableCell>
-                  <div className="product-endpoint-address">
-                    <code>{address}</code>
-                    {app.protocol === "http" &&
-                    app.readiness === "ready" &&
-                    !app.open ? (
-                      <span className="product-warning">
-                        Route {app.routeState}
-                      </span>
-                    ) : null}
-                  </div>
-                </TableCell>
-                <TableCell>
-                  <div className="product-actions">
-                    {app.protocol === "http" ? (
-                      <AppLink app={app} name={false} />
-                    ) : (
-                      <span className="product-muted">TCP</span>
-                    )}
-                    <CopyButton
-                      label={`Copy ${app.label} endpoint`}
-                      value={app.port ? address : ""}
+        <RunContext group={group} progress={progress} />
+        <Table
+          aria-label={`${group.name} endpoints`}
+          containerClassName="product-endpoints"
+          className="min-w-[640px]"
+        >
+          <TableHeader>
+            <TableRow>
+              <TableHead scope="col">Endpoint</TableHead>
+              <TableHead scope="col">Readiness</TableHead>
+              <TableHead scope="col">Access</TableHead>
+              <TableHead scope="col">Actions</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {group.apps.map((app) => {
+              const state = endpointRuntime(app, group, progress);
+              const host = app.host?.includes(":")
+                ? `[${app.host}]`
+                : (app.host ?? "127.0.0.1");
+              const address =
+                app.url ??
+                app.directUrl ??
+                (app.port ? `${host}:${app.port}` : "Not allocated");
+              const pin = {
+                appId: app.id,
+                groupId: group.id,
+                worktreeId: worktree.id,
+              };
+              const pinned = project?.pins.some(
+                (item) =>
+                  item.appId === pin.appId &&
+                  item.groupId === pin.groupId &&
+                  item.worktreeId === pin.worktreeId
+              );
+              return (
+                <TableRow key={app.id}>
+                  <TableHead scope="row">{app.label}</TableHead>
+                  <TableCell>
+                    <Status
+                      label={endpointReadinessLabel(app, state)}
+                      value={state.value}
                     />
-                    <Button
-                      aria-label={`${pinned ? "Unpin" : "Pin"} ${app.label} on Projects`}
-                      disabled={save.isPending || !project}
-                      onClick={() =>
-                        save.mutate({
-                          command: "save-project",
-                          pins: pinned
-                            ? project?.pins.filter(
-                                (item) =>
-                                  !(
-                                    item.appId === pin.appId &&
-                                    item.groupId === pin.groupId &&
-                                    item.worktreeId === pin.worktreeId
-                                  )
-                              )
-                            : [...(project?.pins ?? []), pin],
-                          repoPath,
-                        })
-                      }
-                      size="icon-sm"
-                      title={`${pinned ? "Unpin" : "Pin"} ${app.label} on Projects`}
-                      variant={pinned ? "secondary" : "ghost"}
-                    >
-                      <PinIcon />
-                    </Button>
-                  </div>
-                </TableCell>
-              </TableRow>
-            );
-          })}
-        </TableBody>
-      </Table>
+                  </TableCell>
+                  <TableCell>
+                    <div className="product-endpoint-address">
+                      <code>{address}</code>
+                      {state.value !== "pending" &&
+                      app.protocol === "http" &&
+                      app.readiness === "ready" &&
+                      !app.open ? (
+                        <span className="product-warning">
+                          Route {app.routeState}
+                        </span>
+                      ) : null}
+                    </div>
+                  </TableCell>
+                  <TableCell>
+                    <div className="product-actions">
+                      {app.protocol === "http" ? (
+                        <AppLink
+                          app={app}
+                          name={false}
+                          stopping={progress === "Stopping"}
+                        />
+                      ) : (
+                        <span className="product-muted">TCP</span>
+                      )}
+                      <CopyButton
+                        label={`Copy ${app.label} endpoint`}
+                        value={app.port ? address : ""}
+                      />
+                      <Button
+                        aria-label={`${pinned ? "Unpin" : "Pin"} ${app.label} on Projects`}
+                        disabled={save.isPending || !project}
+                        onClick={() =>
+                          save.mutate({
+                            command: "save-project",
+                            pins: pinned
+                              ? project?.pins.filter(
+                                  (item) =>
+                                    !(
+                                      item.appId === pin.appId &&
+                                      item.groupId === pin.groupId &&
+                                      item.worktreeId === pin.worktreeId
+                                    )
+                                )
+                              : [...(project?.pins ?? []), pin],
+                            repoPath,
+                          })
+                        }
+                        size="icon-sm"
+                        title={`${pinned ? "Unpin" : "Pin"} ${app.label} on Projects`}
+                        variant={pinned ? "secondary" : "ghost"}
+                      >
+                        <PinIcon />
+                      </Button>
+                    </div>
+                  </TableCell>
+                </TableRow>
+              );
+            })}
+          </TableBody>
+        </Table>
+      </Disclosure>
       <Tabs
         onValueChange={(value) => {
           if (isProductPanel(value)) {
@@ -284,7 +367,7 @@ export const GroupDetails = ({
         value={tab}
       >
         <TabsList aria-label="Group details" variant="line">
-          {["logs", "activity", "configuration", "tasks"].map((value) => (
+          {["logs", "activity", "configuration"].map((value) => (
             <TabsTrigger key={value} value={value}>
               {value.charAt(0).toUpperCase() + value.slice(1)}
             </TabsTrigger>
@@ -355,54 +438,55 @@ export const GroupDetails = ({
           />
         </TabsContent>
         <TabsContent value="configuration">
-          <div className="product-settings-panel">
-            <WorktreeConfigurationSource
-              disabled={
-                worktree.configuration.changeBlocked ||
-                controls.blocked(worktree, group)
-              }
-              onSelect={onConfigSource}
-              worktree={worktree}
-            />
-            <div className="product-setting-row">
-              <div>
-                <h2>App-group instance</h2>
-                <p className="product-muted">
-                  {group.instance.mode === "selectable"
-                    ? "Select an existing instance or create a named alternative."
-                    : "This group has its own instance for this worktree."}
-                </p>
+          {profiles}
+          <Disclosure
+            className="config-section"
+            summary="Configuration source, instance and commands"
+          >
+            <div className="product-settings-panel">
+              <WorktreeConfigurationSource
+                disabled={
+                  worktree.configuration.changeBlocked ||
+                  controls.blocked(worktree, group)
+                }
+                onSelect={onConfigSource}
+                worktree={worktree}
+              />
+              <div className="product-setting-row">
+                <div>
+                  <h2>App-group instance</h2>
+                  <p className="product-muted">
+                    {group.instance.mode === "selectable"
+                      ? "Select an existing instance or create a named alternative."
+                      : "This group has its own instance for this worktree."}
+                  </p>
+                </div>
+                {worktree.profile?.connections.some(
+                  (connection) => connection.groupId === group.id
+                ) ? (
+                  <p className="product-muted">
+                    Managed by this worktree’s resource profile.
+                  </p>
+                ) : (
+                  <AppGroupInstanceControl
+                    disabled={controls.blocked(worktree, group)}
+                    group={group}
+                    onCreate={onCreateInstance}
+                    onSelect={onSelectInstance}
+                  />
+                )}
               </div>
-              {worktree.profile?.connections.some(
-                (connection) => connection.groupId === group.id
-              ) ? (
-                <p className="product-muted">
-                  Managed by this worktree’s resource profile.
-                </p>
-              ) : (
-                <AppGroupInstanceControl
-                  disabled={controls.blocked(worktree, group)}
-                  group={group}
-                  onCreate={onCreateInstance}
-                  onSelect={onSelectInstance}
-                />
-              )}
+              <Button
+                onClick={() => controls.review(worktree)}
+                variant="outline"
+              >
+                Review worktree commands
+              </Button>
+              <pre className="product-command-preview">
+                {worktree.configuration.trustCommands.join("\n")}
+              </pre>
             </div>
-            <Button onClick={() => controls.review(worktree)} variant="outline">
-              Review worktree commands
-            </Button>
-            <pre className="product-command-preview">
-              {worktree.configuration.trustCommands.join("\n")}
-            </pre>
-          </div>
-        </TabsContent>
-        <TabsContent value="tasks">
-          <CodexTasksSection
-            discoveryUnavailable={codexError}
-            loading={!(codex || codexError)}
-            tasks={codex?.worktrees[worktree.id]?.tasks ?? []}
-            worktreePath={worktree.path}
-          />
+          </Disclosure>
         </TabsContent>
       </Tabs>
       {group.dependencies?.length ? (
@@ -423,7 +507,12 @@ export const GroupDetails = ({
                 </span>
                 {selected ? (
                   <>
-                    <Status value={appGroupStatus(selected)} />
+                    <Status
+                      {...groupRuntimeStatus(
+                        selected,
+                        controls.progress?.(worktree, selected)
+                      )}
+                    />
                     <Button
                       onClick={() => controls.inspect(worktree, selected)}
                       variant="link"

@@ -1,6 +1,12 @@
-import { ArrowRightIcon } from "lucide-react";
+import {
+  ChevronRightIcon,
+  CircleCheckIcon,
+  CircleAlertIcon,
+  CircleIcon,
+} from "lucide-react";
 import { useState } from "react";
 
+import type { ActivityEvent } from "../../project/catalog-contract";
 import { Button } from "../components/ui/button";
 import {
   Select,
@@ -11,13 +17,60 @@ import {
 } from "../components/ui/select";
 import { QueryContent } from "./async-state";
 import { hrefFor, useActivity } from "./data";
-import { Blank, PageHeading, Search, Status } from "./primitives";
+import { Blank, PageHeading, Search } from "./primitives";
 
-const activityStatus = (severity: string): string => {
-  if (severity === "warning") {
-    return "partial";
-  }
-  return severity === "success" ? "running" : "stopped";
+const activityIcons = {
+  info: CircleIcon,
+  success: CircleCheckIcon,
+  warning: CircleAlertIcon,
+};
+
+const ActivityRow = ({
+  event,
+  scoped,
+}: {
+  event: ActivityEvent;
+  scoped: boolean;
+}) => {
+  const Icon = activityIcons[event.severity];
+  const context = [
+    !scoped && event.repoPath.split("/").at(-1),
+    event.worktreeName,
+    event.groupId,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  return (
+    <a
+      className="product-event"
+      href={hrefFor(
+        event.worktreeId
+          ? {
+              group: event.groupId,
+              repo: event.repoPath,
+              worktree: event.worktreeId,
+            }
+          : { repo: event.repoPath }
+      )}
+    >
+      <Icon data-severity={event.severity} aria-hidden="true" />
+      <div>
+        <span className="sr-only">{event.severity} </span>
+        <strong>{event.message}</strong>
+        {context && <p className="product-muted">{context}</p>}
+      </div>
+      <span className="event-kind">{event.kind}</span>
+      <time dateTime={event.at}>
+        {new Date(event.at).toLocaleString(undefined, {
+          day: "numeric",
+          hour: "2-digit",
+          minute: "2-digit",
+          month: "short",
+        })}
+      </time>
+      <ChevronRightIcon aria-hidden="true" />
+    </a>
+  );
 };
 
 export const activityPeriodStart = (
@@ -70,10 +123,12 @@ export const ActivityPage = ({
   );
   return (
     <>
-      <PageHeading
-        description="Starts, stops, failures, and changes across your worktrees."
-        title="Activity"
-      />
+      {!worktreeId && (
+        <PageHeading
+          description="Starts, stops, failures, and changes across your worktrees."
+          title="Activity"
+        />
+      )}
 
       <div className="product-filterbar">
         <Search
@@ -81,36 +136,30 @@ export const ActivityPage = ({
           placeholder="Search activity…"
           value={search}
         />
-        <div className="product-select-label">
-          Events
-          <Select
-            onValueChange={(value) => setKind(value ?? "all")}
-            value={kind}
-          >
-            <SelectTrigger aria-label="Event type">
-              <SelectValue>
-                {
-                  (
-                    {
-                      all: "All events",
-                      command: "Commands",
-                      configuration: "Configuration",
-                      discovery: "Discoveries",
-                      runtime: "Runtime",
-                    } as Record<string, string>
-                  )[kind]
-                }
-              </SelectValue>
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All events</SelectItem>
-              <SelectItem value="command">Commands</SelectItem>
-              <SelectItem value="runtime">Runtime</SelectItem>
-              <SelectItem value="discovery">Discoveries</SelectItem>
-              <SelectItem value="configuration">Configuration</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
+        <Select onValueChange={(value) => setKind(value ?? "all")} value={kind}>
+          <SelectTrigger aria-label="Event type">
+            <SelectValue>
+              {
+                (
+                  {
+                    all: "All events",
+                    command: "Commands",
+                    configuration: "Configuration",
+                    discovery: "Discoveries",
+                    runtime: "Runtime",
+                  } as Record<string, string>
+                )[kind]
+              }
+            </SelectValue>
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All events</SelectItem>
+            <SelectItem value="command">Commands</SelectItem>
+            <SelectItem value="runtime">Runtime</SelectItem>
+            <SelectItem value="discovery">Discoveries</SelectItem>
+            <SelectItem value="configuration">Configuration</SelectItem>
+          </SelectContent>
+        </Select>
         <Select
           onValueChange={(value) => {
             setInitialNow(Date.now());
@@ -160,7 +209,6 @@ export const ActivityPage = ({
             </SelectContent>
           </Select>
         )}
-        <span className="product-muted">Latest 2,000 events retained</span>
       </div>
       <QueryContent
         label="Activity"
@@ -169,55 +217,23 @@ export const ActivityPage = ({
       >
         <div className="product-event-list">
           {events.slice(0, limit).map((event) => (
-            <article className="product-event" key={event.id}>
-              <time dateTime={event.at}>
-                {new Date(event.at).toLocaleString(undefined, {
-                  day: "numeric",
-                  hour: "2-digit",
-                  minute: "2-digit",
-                  month: "short",
-                })}
-              </time>
-              <div>
-                <strong>{event.message}</strong>
-                <p className="product-muted">
-                  {repoPath ? "" : `${event.repoPath.split("/").at(-1)} · `}
-                  {event.worktreeName ?? event.repoPath}
-                  {event.groupId ? ` · ${event.groupId}` : ""}
-                </p>
-              </div>
-              <Status
-                label={event.kind}
-                value={activityStatus(event.severity)}
-              />
-              {event.worktreeId ? (
-                <a
-                  className="product-link"
-                  href={hrefFor({
-                    group: event.groupId,
-                    repo: event.repoPath,
-                    worktree: event.worktreeId,
-                  })}
-                >
-                  Inspect
-                  <ArrowRightIcon />
-                </a>
-              ) : (
-                <a
-                  className="product-link"
-                  href={hrefFor({ repo: event.repoPath })}
-                >
-                  Open project
-                  <ArrowRightIcon />
-                </a>
-              )}
-            </article>
+            <ActivityRow
+              key={event.id}
+              event={event}
+              scoped={Boolean(repoPath)}
+            />
           ))}
         </div>
         {events.length === 0 ? (
           <Blank
-            description="New operations and observed runtime changes will appear here."
-            title="No matching activity"
+            description={
+              activity.data?.length
+                ? "Try another search or change the filters."
+                : "Starts, stops and configuration changes will appear here."
+            }
+            title={
+              activity.data?.length ? "No matching activity" : "No activity yet"
+            }
           />
         ) : null}
         {events.length > limit ? (

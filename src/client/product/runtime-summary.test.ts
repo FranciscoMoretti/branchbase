@@ -4,6 +4,8 @@ import type { AppGroupSnapshot } from "../../project/worktree-status-contract";
 import {
   endpointRuntime,
   groupExecutionLabel,
+  groupRuntimeStatus,
+  needsConfiguration,
   runtimeSummary,
   worktreeRuntimeReasons,
 } from "./runtime-summary";
@@ -104,7 +106,7 @@ test("endpoint reasons distinguish startup, missing listeners, and foreign owner
       { ...app, ownership: "foreign", readiness: "ready" },
       group("running")
     )
-  ).toEqual({ label: "Port in use by another process", value: "partial" });
+  ).toEqual({ label: "Port 3000 in use by another process", value: "partial" });
 });
 
 test("a ready endpoint with a broken friendly route explains the route issue", () => {
@@ -179,4 +181,36 @@ test("execution distinguishes detached health, owned processes, external ownersh
       processRunning: false,
     })
   ).toBe("No foreground process · check endpoint status");
+});
+
+test("intentional shutdown suppresses transient route warnings only while the command is pending", () => {
+  const app = { ...worktree.apps[0], routeState: "unavailable" as const };
+  const service = { ...group("running"), apps: [app] };
+  expect(groupRuntimeStatus(service, "Stopping")).toEqual({
+    label: "Stopping",
+    value: "pending",
+  });
+  expect(endpointRuntime(app, service, "Stopping")).toEqual({
+    label: "Stopping…",
+    value: "pending",
+  });
+  expect(endpointRuntime(app, service).label).toBe("Route unavailable");
+  const tree = { ...worktree, appGroups: [service] };
+  expect(worktreeRuntimeReasons(tree, () => "Stopping")).toEqual([]);
+  expect(worktreeRuntimeReasons(tree)).toContain("Chat: Route unavailable");
+});
+
+test("endpoint profile failures open configuration even for trusted worktrees", () => {
+  expect(needsConfiguration(worktree)).toBe(false);
+  expect(
+    needsConfiguration({
+      ...worktree,
+      endpointProfile: {
+        changeBlocked: false,
+        choices: [],
+        error: "Unknown profile",
+        id: "missing",
+      },
+    })
+  ).toBe(true);
 });

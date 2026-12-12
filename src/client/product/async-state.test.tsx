@@ -15,6 +15,7 @@ import { useRepositoryPicker } from "../use-repository-picker";
 import { ActivityPage } from "./activity-page";
 import { ActionFeedback, FormFeedback, QueryContent } from "./async-state";
 import type { QueryState } from "./async-state";
+import { InventoryTable } from "./inventory-table";
 import { ProjectsPage } from "./projects-page";
 
 const base: QueryState = {
@@ -342,9 +343,12 @@ test("Projects never turns loading or failed requests into zero projects or an e
   expect(page("projects", "success")).toContain("No repositories yet");
 });
 test("Activity separates unavailable history from successfully empty history", () => {
-  expect(page("activity", "error")).not.toContain("No matching activity");
-  expect(page("activity", "pending")).not.toContain("No matching activity");
-  expect(page("activity", "success")).toContain("No matching activity");
+  for (const status of ["error", "pending"] as const) {
+    const html = page("activity", status);
+    expect(html).not.toContain("No matching activity");
+    expect(html).not.toContain("No activity yet");
+  }
+  expect(page("activity", "success")).toContain("No activity yet");
 });
 test("repository open clears pending state after a rejected request", async () => {
   const container = mountDom();
@@ -395,4 +399,60 @@ test("recovery boundary remounts children after a render failure", async () => {
   expect(retry).not.toBeNull();
   await act(() => retry?.click());
   expect(container.textContent).toContain("Recovered content");
+});
+
+test("worktree table preserves expansion across sorting and refreshed disk measurements", async () => {
+  const container = mountDom();
+  const client = new QueryClient();
+  const render = (bytes: number) =>
+    act(() => {
+      const rows = [bytes, 1024 ** 3, null].map((size, index) => ({
+        actions: null,
+        details: <p>Details for {index}</p>,
+        disk: {
+          bytes: size,
+          error: null,
+          measuredAt: null,
+          state: size === null ? ("pending" as const) : ("ready" as const),
+        },
+        id: String(index),
+        name: String(index),
+        path: `/code/${index}`,
+        status: "Stopped",
+        statusCell: "Stopped",
+      }));
+      activeRoot?.render(
+        <QueryClientProvider client={client}>
+          <InventoryTable
+            empty={null}
+            repoPath="/code"
+            rows={rows}
+            toolbar={null}
+          />
+        </QueryClientProvider>
+      );
+    });
+  const order = () =>
+    [...container.querySelectorAll("tbody")].map(
+      (row) => row.dataset.worktreeId
+    );
+  await render(900 * 1024 ** 2);
+  const header = container.querySelector('th[data-column="disk"]');
+  expect(header?.textContent).toBe("Disk usage");
+  expect(container.querySelector('th[data-column="cpu"]')).toBeNull();
+  await act(() =>
+    container.querySelector("tbody")?.querySelector("button")?.click()
+  );
+  await act(() => header?.querySelector("button")?.click());
+  expect(order()).toEqual(["1", "0", "2"]);
+  expect(header?.getAttribute("aria-sort")).toBe("descending");
+  await render(2 * 1024 ** 3);
+  expect(order()).toEqual(["0", "1", "2"]);
+  expect(container.querySelector("tbody")?.textContent).toContain(
+    "Details for 0"
+  );
+  await act(() => header?.querySelector("button")?.click());
+  expect(order()).toEqual(["1", "0", "2"]);
+  expect(header?.getAttribute("aria-sort")).toBe("ascending");
+  client.clear();
 });

@@ -132,6 +132,42 @@ const groupHealth = (apps: AppEndpointSnapshot[]): AppHealth => {
     : "partially-running";
 };
 
+const foreignListeners = (
+  ports: ReturnType<typeof inspectListeningPorts>,
+  port: number | null
+) =>
+  port === null
+    ? []
+    : listeningPortPids(ports, port).map((pid) => ({
+        name: ports.listenerNames?.get(pid) ?? null,
+        pid,
+      }));
+
+const inspectUnstartedEndpoint = (input: {
+  app: BranchBaseApp;
+  appId: string;
+  assignment: EndpointAssignment | null;
+  ports: ReturnType<typeof inspectListeningPorts>;
+}): AppEndpointSnapshot => {
+  const port = input.assignment?.port ?? null;
+  // Without a captured run, this instance cannot claim a listener.
+  const listeners = foreignListeners(input.ports, port);
+  return {
+    directUrl: null,
+    ...(listeners.length ? { foreignListeners: listeners } : {}),
+    id: input.appId,
+    label: displayName(input.appId, input.app),
+    listening: false,
+    open: false,
+    ownership: listeners.length ? "foreign" : "none",
+    port,
+    protocol: input.app.protocol,
+    readiness: "waiting",
+    routeState: "inactive",
+    url: null,
+  };
+};
+
 const commandEndpointIsClaimed = (
   endpoint: RunEndpoint,
   ports: ReturnType<typeof inspectListeningPorts>
@@ -369,18 +405,31 @@ export class AppGroupRuntime {
           const target = this.managedResources.target(resource.id, name);
           const instance = this.reconcile(target).resource;
           const snapshot = this.inspectInstance(target, instance, ports);
-          const consumers = this.state
+          const consumerRuns = this.state
             .allResourceInstances()
-            .filter((entry) =>
-              entry.instance.run?.dependencyGroupIds?.some(
-                (id) =>
-                  entry.instance.run?.instanceIdsByGroup[id] === instance.id
-              )
-            ).length;
+            .flatMap(({ repoPath, instance: consumer }) => {
+              const { run } = consumer;
+              if (
+                !run?.dependencyGroupIds?.some(
+                  (id) => run.instanceIdsByGroup[id] === instance.id
+                )
+              ) {
+                return [];
+              }
+              return [
+                {
+                  groupId: run.groupId,
+                  instanceId: consumer.id,
+                  repoPath,
+                  worktreePath: run.worktreePath,
+                },
+              ];
+            });
           return [
             name,
             {
-              consumers,
+              consumerRuns,
+              consumers: consumerRuns.length,
               health: snapshot.health,
               manual: this.resourceStore.hasLease(instance.id),
             },
@@ -2207,19 +2256,7 @@ export class AppGroupRuntime {
     worktreePath: string;
   }): AppEndpointSnapshot {
     if (!input.run) {
-      return {
-        directUrl: null,
-        id: input.appId,
-        label: displayName(input.appId, input.app),
-        listening: false,
-        open: false,
-        ownership: "none",
-        port: input.assignment?.port ?? null,
-        protocol: input.app.protocol,
-        readiness: "waiting",
-        routeState: "inactive",
-        url: null,
-      };
+      return inspectUnstartedEndpoint(input);
     }
     const inspectedOwnership = portOwnership(
       input.ports,
@@ -2258,6 +2295,10 @@ export class AppGroupRuntime {
         : observedRouteState;
     return {
       directUrl: input.run.directUrl ?? null,
+      foreignListeners:
+        ownership === "foreign"
+          ? foreignListeners(input.ports, input.run.port)
+          : undefined,
       id: input.appId,
       label: displayName(input.appId, input.app),
       listening,

@@ -85,6 +85,23 @@ const worktreeRouteLabel = (
   path: string
 ): string => item.branch ?? pathModule.basename(path);
 
+const statusPorts = (hasRuns: boolean, hasAssignments: boolean) => {
+  if (hasRuns) {
+    return inspectListeningPorts();
+  }
+  if (hasAssignments) {
+    try {
+      return inspectListeningPorts();
+    } catch {
+      // Listener diagnostics are optional for stopped apps. Start still checks ownership.
+    }
+  }
+  return {
+    pidsByPort: new Map<number, Set<number>>(),
+    samples: inspectProcessSamples(),
+  };
+};
+
 export const readConfiguredStatus = (
   repoPath: string,
   { state, appGroups: lifecycle, processes }: StatusDependencies
@@ -109,19 +126,19 @@ export const readConfiguredStatus = (
     (worktree) =>
       state.runningInstancesForWorktree(projectRoot, worktree.path).length > 0
   );
-  const hasSharedRuns = state
-    .allResourceInstances()
-    .some(
-      ({ repoPath: owner, instance }) =>
-        owner.startsWith("resource:") && instance.run
-    );
-  const ports =
-    hasRuns || hasSharedRuns
-      ? inspectListeningPorts()
-      : {
-          pidsByPort: new Map<number, Set<number>>(),
-          samples: inspectProcessSamples(),
-        };
+  const instances = state.allResourceInstances();
+  const hasSharedRuns = instances.some(
+    ({ repoPath: owner, instance }) =>
+      owner.startsWith("resource:") && instance.run
+  );
+  const hasAssignments = instances.some(
+    ({ repoPath: owner, instance }) =>
+      (owner === projectRoot || owner.startsWith("resource:")) &&
+      Object.values(instance.endpoints).some(
+        (endpoint) => endpoint.port !== null
+      )
+  );
+  const ports = statusPorts(hasRuns || hasSharedRuns, hasAssignments);
   const worktrees = discovered.map((item, index) => {
     const { id, path } = item;
     const preference = state.worktreeConfigSource(projectRoot, path);

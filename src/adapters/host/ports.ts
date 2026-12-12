@@ -9,6 +9,7 @@ const PORT_AT_END = /:(?<port>\d+)(?:\s|$)/u;
 
 export interface PortSnapshot {
   pidsByPort: Map<number, Set<number>>;
+  listenerNames?: Map<number, string>;
   /** Cwds captured with the listener query; display observations must not probe N+1. */
   cwdsByPid?: Map<number, string>;
   samples?: ProcessSample[] | null;
@@ -77,6 +78,9 @@ export const inspectListeningPorts = (): PortSnapshot => {
   }
   return {
     cwdsByPid: observation.cwds,
+    listenerNames: new Map(
+      observation.listeners.map((row) => [row.pid, row.command])
+    ),
     pidsByPort,
     samples: observation.samples,
   };

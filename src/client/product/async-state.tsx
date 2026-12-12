@@ -29,9 +29,11 @@ export const ErrorDetails = ({ error }: { error: Error }) => (
 export const ActionFeedback = ({
   error,
   title = "Action couldn't be completed",
+  recoveryHref,
 }: {
   error?: Error | null;
   title?: string;
+  recoveryHref?: string;
 }) => {
   const toastId = useId();
   const dismissed = useRef<Error | null>(null);
@@ -48,6 +50,15 @@ export const ActionFeedback = ({
       description: (
         <>
           <p>{errorDescription(error, true)}</p>
+          {recoveryHref && (
+            <a
+              className="product-link"
+              href={recoveryHref}
+              onClick={() => toast.dismiss(toastId)}
+            >
+              Change or inspect ports
+            </a>
+          )}
           <ErrorDetails error={error} />
         </>
       ),
@@ -60,7 +71,7 @@ export const ActionFeedback = ({
     return () => {
       toast.dismiss(toastId);
     };
-  }, [error, title, toastId]);
+  }, [error, title, toastId, recoveryHref]);
   return null;
 };
 

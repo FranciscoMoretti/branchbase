@@ -33,16 +33,18 @@ export const ErrorNotice = ({
 }) => <ActionFeedback error={error} title={title} />;
 export const Blank = ({
   title,
+  titleId,
   description,
   children,
 }: {
   title: string;
+  titleId?: string;
   description: string;
   children?: ReactNode;
 }) => (
   <Empty>
     <EmptyHeader>
-      <EmptyTitle>{title}</EmptyTitle>
+      <EmptyTitle id={titleId}>{title}</EmptyTitle>
       <EmptyDescription>{description}</EmptyDescription>
     </EmptyHeader>
     {children}
@@ -101,10 +103,15 @@ export const CopyButton = ({
 export const AppLink = ({
   app,
   name = true,
+  stopping = false,
 }: {
   app: AppEndpointSnapshot;
   name?: boolean;
+  stopping?: boolean;
 }) => {
+  if (stopping) {
+    return <span>{name ? app.label : "Stopping…"}</span>;
+  }
   if (app.open && app.url) {
     return (
       <a
@@ -133,6 +140,19 @@ export const AppLink = ({
     <span className="product-muted">{name ? app.label : "Unavailable"}</span>
   );
 };
+export const RepositoryIcon = ({ name }: { name: string }) => {
+  const initial = [...name.trim()][0] ?? "";
+  return (
+    <span
+      className="repository-symbol"
+      data-tone={(initial.codePointAt(0) ?? 0) % 6}
+      aria-hidden="true"
+    >
+      {initial.toUpperCase()}
+    </span>
+  );
+};
+
 export const PageHeading = ({
   title,
   description,

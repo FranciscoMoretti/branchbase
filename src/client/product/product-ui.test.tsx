@@ -19,6 +19,7 @@ import { EnvironmentList } from "./environment-list";
 import type { GroupControls } from "./environment-list";
 import { GroupDetails } from "./group-details";
 import { ManagedResourceCatalog } from "./managed-resource-catalog";
+import { OverviewAttention } from "./repository-overview";
 import { worktree } from "./test-fixtures";
 
 const noop = () => {};
@@ -62,21 +63,48 @@ const list = (
       worktrees={[{ ...worktree, appGroups: groups }]}
     />
   );
-test("collapsed worktrees expose scoped controls and ready links while retaining overflow failures", () => {
-  const markup = list([group("Product"), group("Docs"), group("Services")]);
-  expect(markup).toContain('aria-label="Stop Product in main"');
-  expect(markup).toContain('aria-label="Stop Docs in main"');
-  expect(markup).not.toContain('aria-label="Stop Services in main"');
-  expect(markup).toContain("Additional groups need attention");
-  expect(markup).toContain('href="http://chat.project.repo.localhost:1355"');
-  expect(markup).not.toContain('href="http://127.0.0.1:3002"');
+test("collapsed worktrees show one status and defer service controls to expansion", () => {
+  const { document } = new Window();
+  document.body.innerHTML = list([
+    group("Product"),
+    group("Docs"),
+    group("Services"),
+  ]);
+  expect(document.querySelectorAll(".product-status")).toHaveLength(1);
+  expect(document.querySelector(".product-status")?.textContent).toBe(
+    "3 of 6 services ready"
+  );
+  expect(document.querySelector(".worktree-name")?.textContent).toBe("main");
+  expect(
+    document
+      .querySelector('[aria-label="Expand main"]')
+      ?.getAttribute("aria-expanded")
+  ).toBe("false");
+  expect(document.querySelectorAll("button")).toHaveLength(2);
+  expect(
+    document.querySelector("a, [data-group-id], .product-runtime-reasons")
+  ).toBeNull();
+});
+test("a port conflict takes precedence over a collapsed readiness count", () => {
+  const conflict = group("Product");
+  conflict.apps = [
+    worktree.apps[0],
+    { ...worktree.apps[1], ownership: "foreign" },
+  ];
+  const markup = list([conflict]);
+  expect(markup).toContain("Port conflict");
+  expect(markup).not.toContain("1 of 2 services ready");
 });
 test("expansion exposes every group without introducing worktree-wide lifecycle controls", () => {
   const markup = list(
     [group("Product"), group("Docs"), group("Services")],
     true
   );
+  expect(markup).toContain('aria-label="Stop Product in main"');
+  expect(markup).toContain('aria-label="Stop Docs in main"');
   expect(markup).toContain('aria-label="Stop Services in main"');
+  expect(markup).toContain('href="http://chat.project.repo.localhost:1355"');
+  expect(markup).not.toContain('href="http://127.0.0.1:3002"');
   expect(markup).toContain('aria-expanded="true"');
   expect(markup).not.toContain(">Start all<");
 });
@@ -93,10 +121,8 @@ test("group details keep readiness separate from routing and use a managed log v
   const markup = renderToStaticMarkup(
     <QueryClientProvider client={client}>
       <GroupDetails
-        codexError={false}
         controls={controls}
         group={selected}
-        onBack={noop}
         onClearLogs={noop}
         onConfigSource={noop}
         onCreateInstance={async () => {}}
@@ -136,7 +162,6 @@ test("group details keep readiness separate from routing and use a managed log v
     "Logs",
     "Activity",
     "Configuration",
-    "Tasks",
   ]);
   expect(
     tabs.filter((item) => item.getAttribute("aria-selected") === "true")
@@ -197,13 +222,12 @@ test("Running hides stopped controls while retaining the complete worktree readi
     health: "not-running" as const,
     processRunning: false,
   };
-  const markup = list([group("Product"), stopped], false, true);
+  const markup = list([group("Product"), stopped], true, true);
   expect(markup).toContain('aria-label="Stop Product in main"');
   expect(markup).not.toContain('aria-label="Start Stopped in main"');
-  expect(markup).toContain("Partially running");
-  expect(markup).toContain("1/3 ready");
+  expect(markup).toContain("1 of 3 services ready");
   expect(markup).toContain("Site: Stopped");
-  expect(markup).toContain("Site: Process running · not listening");
+  expect(markup.match(/Process running · not listening/gu)).toHaveLength(1);
 });
 
 test("Running renders a shared instance once without discarding either worktree snapshot", () => {
@@ -243,10 +267,10 @@ test("Running renders a shared instance once without discarding either worktree 
     document.querySelector('button[aria-label="Stop Unique in feature"]')
   ).not.toBeNull();
   expect(
-    [...document.querySelectorAll(".product-readiness-count")].map(
+    [...document.querySelectorAll(".worktree-state .product-status")].map(
       (item) => item.textContent
     )
-  ).toEqual(["1/2 ready", "2/4 ready"]);
+  ).toEqual(["1 of 2 services ready", "2 of 4 services ready"]);
 });
 
 const renderCatalog = ({
@@ -350,4 +374,41 @@ test("missing observations are not described as stopped", () => {
   const view = renderCatalog({ observed: false });
   expect(view.html).toContain("Status unavailable");
   expect(view.button("Start")?.disabled).toBe(true);
+});
+
+test("overview keeps off-list warnings without showing the same worktree twice", () => {
+  const active = { ...worktree, appGroups: [group("Web")] };
+  const blocked = {
+    ...worktree,
+    branch: "failed-setup",
+    id: "failed",
+    setupState: "failed" as const,
+  };
+  const markup = renderToStaticMarkup(
+    <OverviewAttention repoPath="/tmp/project" worktrees={[active, blocked]} />
+  );
+  expect(markup).toContain("failed-setup");
+  expect(markup).not.toContain(">main<");
+  expect(markup).toContain("Setup failed");
+});
+test("expansion reveals the scoped Start control alongside stopped endpoint details", () => {
+  const docs = {
+    ...group("Docs"),
+    apps: [worktree.apps[1]],
+    health: "not-running" as const,
+    processRunning: false,
+  };
+  const { document } = new Window();
+  document.body.innerHTML = list([docs]);
+  expect(document.querySelector("[data-lifecycle-action]")).toBeNull();
+  expect(document.querySelector(".product-service-endpoint")).toBeNull();
+  document.body.innerHTML = list([docs], true);
+  expect(
+    document
+      .querySelector("[data-lifecycle-action]")
+      ?.getAttribute("aria-label")
+  ).toBe("Start Docs in main");
+  expect(
+    document.querySelector(".product-service-endpoint")?.textContent
+  ).toContain("Site");
 });

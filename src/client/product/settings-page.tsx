@@ -101,6 +101,9 @@ export const SettingsPage = ({
   onSectionChange: (value: ProductSection) => void;
 }) => {
   const [name, setName] = useState<string | null>(null);
+  const overrides = data.worktrees.filter(
+    (tree) => tree.configuration.preference === "checkout"
+  );
   const [editing, setEditing] = useState(false);
   const save = useCommand("save-project");
   const remove = useCommand("remove-project");
@@ -142,7 +145,7 @@ export const SettingsPage = ({
       </PageHeading>
       <Tabs
         className="product-settings"
-        orientation="vertical"
+        orientation="horizontal"
         value={section}
         onValueChange={(value) => {
           if (isProductSection(value)) {
@@ -257,7 +260,7 @@ export const SettingsPage = ({
                   </Button>
                 </div>
               ) : (
-                <Button onClick={() => setRemoving(true)} variant="outline">
+                <Button onClick={() => setRemoving(true)} variant="destructive">
                   Remove project…
                 </Button>
               )}
@@ -297,27 +300,43 @@ export const SettingsPage = ({
               >
                 Edit configuration
               </Button>
-              <h3>Worktree overrides</h3>
-              {data.worktrees.map((worktree) => (
-                <div className="product-setting-row" key={worktree.id}>
-                  <a
-                    className="product-link"
-                    href={hrefFor({
-                      group: worktree.primaryAppGroup,
-                      panel: "configuration",
-                      repo: data.repoPath,
-                      worktree: worktree.id,
-                    })}
-                  >
-                    {worktree.branch}
-                  </a>
-                  <span>
-                    {worktree.configuration.preference === "checkout"
-                      ? "This worktree"
-                      : "Project default"}
-                  </span>
-                </div>
-              ))}
+              <Disclosure
+                className="config-section"
+                summary={`Worktree overrides · ${overrides.length} of ${data.worktrees.length}`}
+              >
+                {[
+                  ...overrides,
+                  ...data.worktrees.filter(
+                    (tree) => tree.configuration.preference !== "checkout"
+                  ),
+                ].map((worktree) => (
+                  <div className="product-setting-row" key={worktree.id}>
+                    <a
+                      className="product-link"
+                      href={hrefFor({
+                        group: worktree.primaryAppGroup,
+                        panel: "configuration",
+                        repo: data.repoPath,
+                        worktree: worktree.id,
+                      })}
+                    >
+                      {worktree.branch}
+                    </a>
+                    <span>
+                      {worktree.configuration.preference === "checkout" &&
+                      !worktree.configuration.error
+                        ? "This worktree"
+                        : "Project default"}
+                      {worktree.configuration.error && (
+                        <span className="product-warning">
+                          {" "}
+                          · Check configuration
+                        </span>
+                      )}
+                    </span>
+                  </div>
+                ))}
+              </Disclosure>
             </section>
           </TabsContent>
           <TabsContent value="command trust">
@@ -333,9 +352,15 @@ export const SettingsPage = ({
                 Approval applies only to reviewed command fingerprints. Worktree
                 configurations can require separate approval.
               </p>
-              <code className="product-fingerprint">
-                {data.trustFingerprint}
-              </code>
+              <code className="break-all">{data.projectDefaultConfigPath}</code>
+              <Disclosure
+                className="product-diagnostics"
+                summary="Command fingerprint"
+              >
+                <code className="product-fingerprint">
+                  {data.trustFingerprint}
+                </code>
+              </Disclosure>
               <pre className="product-command-preview">
                 {data.trustCommands.join("\n")}
               </pre>
