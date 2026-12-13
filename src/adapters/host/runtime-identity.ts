@@ -15,6 +15,8 @@ import pathModule from "node:path";
 
 import { z } from "zod";
 
+import { isDevelopmentCheckout } from "./dashboard-profile";
+
 export const RuntimeIdentitySchema = z.object({
   buildId: z.string().min(1),
   installationPath: z.string().min(1),
@@ -25,8 +27,10 @@ export type RuntimeIdentity = z.infer<typeof RuntimeIdentitySchema>;
 
 export const RUNTIME_HEADER = "x-branchbase-build";
 export const RUNTIME_PATH_PREFIX = "/api/runtime/";
-export const DAEMON_RESTART_INSTRUCTIONS =
-  "Restart required: run `bbase daemon stop`, wait for the daemon to exit, then run `bbase daemon start` from the intended installation. For a source checkout, replace `bbase` with `bun scripts/daemon.ts`, run from that checkout.";
+export const daemonRestartInstructions = (installationPath: string) =>
+  isDevelopmentCheckout(installationPath)
+    ? "Restart development in this checkout with `bun run daemon:stop` followed by `bun run daemon:start`."
+    : "Restart required: run `bbase daemon stop`, wait for the daemon to exit, then run `bbase daemon start` from the intended installation.";
 
 const TEST_DIRECTORY_NAMES = new Set(["fixtures", "__tests__", "__mocks__"]);
 const TEST_FILE = /(?:\.test\.|\.spec\.|^test-|[-.]fixture[s]?\.)/u;
@@ -185,9 +189,12 @@ export const readRuntimeIdentity = (
       "pnpm-lock.yaml",
       "yarn.lock",
     ].filter((file) => existsSync(pathModule.join(installationPath, file))),
-    ...["src", "dist", "plugins", "schema"].flatMap((directory) =>
-      runtimeFiles(installationPath, directory)
-    ),
+    ...[
+      "src",
+      isDevelopmentCheckout(installationPath) ? "dev" : "dist",
+      "plugins",
+      "schema",
+    ].flatMap((directory) => runtimeFiles(installationPath, directory)),
   ].toSorted();
   const buffer = Buffer.allocUnsafe(1024 * 1024);
   for (const file of files) {
@@ -225,4 +232,4 @@ export const runtimeMismatchMessage = (
   expected: RuntimeIdentity,
   actual?: RuntimeIdentity
 ): string =>
-  `CLI/daemon build mismatch. CLI: ${describeRuntime(expected)}. Daemon: ${actual ? describeRuntime(actual) : "unknown (no supported build identity)"}. ${DAEMON_RESTART_INSTRUCTIONS}`;
+  `CLI/daemon build mismatch. CLI: ${describeRuntime(expected)}. Daemon: ${actual ? describeRuntime(actual) : "unknown (no supported build identity)"}. ${daemonRestartInstructions(expected.installationPath)}`;

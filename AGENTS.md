@@ -1,6 +1,7 @@
 # BranchBase contributor instructions
 
 - Use Bun for dependencies, scripts, tests, and local development.
+- For BranchBase development use `bun run dev` or `bun run daemon:start` and manage that checkout with `bun scripts/daemon.ts`. The installed `bbase` and `branchbase` commands control production even inside this repository.
 - Keep repository-specific behavior in `.branchbase.json`; do not add project-name or folder-name conventions to the product.
 - Keep Git, configuration, port inspection, process ownership, and command rules behind `WorkspaceController` or its internal modules.
 - Treat repository commands as untrusted until their command fingerprint is explicitly approved.

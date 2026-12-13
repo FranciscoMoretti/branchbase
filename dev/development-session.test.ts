@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import pathModule from "node:path";
 
 import { reserveBackingPort } from "../src/app-group/readiness";
+import { WorkspaceController } from "../src/application/workspace-controller";
 import type { DevelopmentRouting } from "./development-routing";
 import { openDevelopmentSession } from "./development-session";
 import { acquireExclusiveFileLock } from "./exclusive-file-lock";
@@ -80,6 +81,35 @@ it("isolates development resources from the production runtime", async () => {
     );
     expect(opened.profile.dashboardPort).toBe(0);
     expect(opened.profile.portlessPort).toBe(port);
+    const productionCatalog = pathModule.join(
+      expectedProductionDirectory,
+      "product.json"
+    );
+    writeFileSync(productionCatalog, "production-catalog\n");
+    const folder = pathModule.join(temporary, "projects");
+    mkdirSync(folder);
+    const controller = new WorkspaceController(
+      undefined,
+      opened.controllerRuntime
+    );
+    try {
+      controller.addDevelopmentFolder(folder);
+      expect(controller.developmentFolders()).toHaveLength(1);
+      expect(
+        readFileSync(
+          pathModule.join(opened.profile.controlDirectory, "product.json"),
+          "utf-8"
+        )
+      ).toContain("projects");
+      expect(opened.controllerRuntime.processes?.controlDirectory).toBe(
+        opened.profile.controlDirectory
+      );
+    } finally {
+      await controller.close();
+    }
+    expect(readFileSync(productionCatalog, "utf-8")).toBe(
+      "production-catalog\n"
+    );
     expect(readFileSync(productionState, "utf-8")).toBe("production-state\n");
   } finally {
     await opened?.close();
@@ -355,3 +385,27 @@ it("rejects an occupied explicit development proxy port", async () => {
     rmSync(temporary, { force: true, recursive: true });
   }
 });
+
+it.each(["BRANCHBASE_PORT", "BRANCHBASE_PORTLESS_PORT"])(
+  "reserves production ports even when %s is inherited",
+  async (key) => {
+    const homeDirectory = mkdtempSync(
+      pathModule.join(tmpdir(), "branchbase-reserved-")
+    );
+    try {
+      await Promise.all(
+        ["3999", "1355"].map((port) =>
+          expect(
+            openDevelopmentSession({
+              appRoot: realpathSync("."),
+              environment: { [key]: port },
+              homeDirectory,
+            })
+          ).rejects.toThrow(`production port ${port}`)
+        )
+      );
+    } finally {
+      rmSync(homeDirectory, { force: true, recursive: true });
+    }
+  }
+);

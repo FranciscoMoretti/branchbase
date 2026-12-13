@@ -32,22 +32,21 @@ branchbase dashboard --repo /absolute/path/to/project
 
 Starting the daemon does not automatically open a browser. `dashboard` opens the UI. The default dashboard address is `http://127.0.0.1:3999`.
 
-BranchBase 0.5.1 includes `bbase` as an alias. It runs the same CLI and uses the same state; the package name remains `branchbase`.
+The package includes `bbase` as an alias. It runs the same CLI and uses the same state; the package name remains `branchbase`.
 
 ## Run the development source
 
-Named managed resources and the `bbase` alias are included in version `0.5.1`. To contribute or try changes before their next release, run the current `main` branch from source.
+The source checkout runs a separate development dashboard. The installed `branchbase` and `bbase` commands always target production, even when you run them from the checkout.
 
 ```sh
 git clone https://github.com/FranciscoMoretti/branchbase.git
 cd branchbase
 bun install --frozen-lockfile
-bun run build
-bun scripts/daemon.ts start --repo /absolute/path/to/project
+bun run daemon:start
 bun scripts/daemon.ts dashboard --repo /absolute/path/to/project
 ```
 
-When running from source, replace `branchbase` in the other guides with `bun scripts/daemon.ts`, executed from this checkout.
+Use `bun scripts/daemon.ts` from the checkout in place of `branchbase` in the other guides. Check the **Dev** badge and browser tab before making changes. Use `bun run daemon:status` and `bun run daemon:stop` to manage just this development session.
 
 ## Check or stop the daemon
 
@@ -60,10 +59,12 @@ These commands manage the dashboard daemon. Use an app group's **Stop** action t
 
 ## Contribute locally
 
+To run development in the foreground, use this command in place of `bun run daemon:start`. Each checkout can run one development server at a time.
+
 ```sh
 bun run dev
 ```
 
-The development server prints its URL and chooses separate dashboard and routing ports. Its state and command approvals are isolated from the production daemon. Different BranchBase checkouts can run development servers concurrently.
+The development server prints its URL and chooses separate dashboard and routing ports. Each checkout keeps its own catalog, command approvals, logs, and process records under `~/.branchbase/development/<checkout-id>/`. The installed daemon keeps its data in `~/.branchbase/`. Both dashboards can still access the same worktree files and external services. Use separate worktrees and test databases for experiments.
 
 Continue with [your first project](/getting-started/first-project).
