@@ -24,6 +24,7 @@ import {
   TableHeader,
   TableRow,
 } from "../components/ui/table";
+import { ClaudeSessions } from "./claude-sessions";
 import { useProjects } from "./data";
 import { machineInventory } from "./machine-inventory";
 import type { MachineRow } from "./machine-inventory";
@@ -63,6 +64,7 @@ const Actions = ({
             key={port}
             size="sm"
             variant="link"
+            nativeButton={false}
             render={
               <a
                 aria-label={`Open ${tree.branch} on ${port}`}
@@ -92,6 +94,7 @@ const Actions = ({
         <Button
           size="sm"
           variant="outline"
+          nativeButton={false}
           render={<a aria-label={`Inspect ${tree.branch}`} href={local} />}
         >
           Inspect
@@ -210,6 +213,11 @@ export const MachineDashboard = (props: Props) => {
           ))}
         </div>
       )}
+      <ClaudeSessions
+        machines={scope === "all" ? machines : []}
+        busy={busy}
+        terminal={props.terminal}
+      />
       {projects.error && (
         <p role="alert">
           Local inventory unavailable. {projects.error.message}

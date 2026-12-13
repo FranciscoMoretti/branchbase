@@ -1,0 +1,46 @@
+---
+title: Find Claude Code sessions
+description: See which sessions are working, which need input, and where to reattach from your Mac.
+sidebar:
+  label: Claude Code
+search:
+  keywords: [agent view, permission, attention, Claude, background]
+---
+
+## Show live sessions
+
+Use BranchBase 0.9 or newer. On each machine where you run Claude Code, check that the installed CLI supports [listing sessions as JSON](https://code.claude.com/docs/en/agent-view).
+
+```sh
+claude agents --json
+```
+
+1. [Connect your Linux machine](/guides/remote-machines) if you use one.
+2. Open **Machines** and choose **All machines** or **This Mac**.
+3. Select **Show sessions**. Each row identifies the machine and working directory. Choose **Needs attention** to filter the list.
+
+BranchBase checks for changes every six seconds while this panel is visible in the foreground. **Hide sessions** stops polling. If one machine is offline or has an older CLI, you can still see results from the others.
+
+## Read the status
+
+| Status | What to do |
+| --- | --- |
+| Working | Claude is busy or has an active background task. |
+| Permission requested, dialog open, or needs input | Open the session and review the request. A new background session can also be waiting for its first prompt. |
+| Idle or done | Return when you have another task. Completed background sessions can disappear from the active list. |
+| Failed | Check the original session for details. |
+
+## Return to a terminal
+
+- **Remote background session** — Choose **Attach** to open the native Claude Code interface over SSH. This works without tmux.
+- **Remote interactive session** — Start Claude Code in a worktree terminal or another tmux pane. BranchBase uses process ancestry to find the right pane, even with several sessions in the same directory.
+- **Local background session** — Copy the attach command and run it in your Mac terminal.
+- **Original terminal** — Return to the terminal where you started Claude. BranchBase cannot take over an interactive process in a plain SSH shell.
+
+**Detach** closes your view. It leaves the remote session running. Answer permission prompts directly in Claude Code.
+
+## If a machine is missing
+
+Confirm that you used the same account to start Claude Code and to connect over SSH. BranchBase looks for `claude` in `~/.local/bin`, `/usr/local/bin`, and `/usr/bin`, plus `/opt/homebrew/bin` on your Mac. Finding an interactive pane also requires tmux and `ps` on the Linux host.
+
+Session names can contain task information. BranchBase keeps the session list in memory, reads no conversation files, and sends no session data to the public website. An attached terminal shows the live session, including any content Claude displays.

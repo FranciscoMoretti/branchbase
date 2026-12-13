@@ -216,13 +216,21 @@ test("failed verification never overwrites a saved destination and late previews
 test("retries a bind collision and restores the same named route after interrupted SSH", async () => {
   const { transport, dir, cleanup } = fixture();
   const routes = new Map<string, number>();
+  const removed = Promise.withResolvers<null>();
+  const secondRoute = Promise.withResolvers<null>();
+  let published = 0;
   const service = new RemoteMachines(dir, transport, {
     activate: ({ hostname, port }) => {
       routes.set(hostname, port);
+      published += 1;
+      if (published === 2) {
+        secondRoute.resolve(null);
+      }
       return Promise.resolve();
     },
     deactivate: ({ hostname }) => {
       routes.delete(hostname);
+      removed.resolve(null);
       return Promise.resolve();
     },
     observe: () => "active",
@@ -255,16 +263,66 @@ test("retries a bind collision and restores the same named route after interrupt
     );
     expect(attempt).toBe(2);
     interrupted.resolve(null);
-    await Bun.sleep(10);
+    await removed.promise;
     expect(routes.size).toBe(0);
-    await Bun.sleep(1150);
+    await secondRoute.promise;
     expect(attempt).toBe(3);
     expect([...routes.values()]).toEqual([localPort]);
     const reopened = await service.execute(action);
     expect(reopened.url).toBe(opened.url);
     await service.execute({ action: "disconnect", id });
-    await Bun.sleep(10);
     expect(routes.size).toBe(0);
+  } finally {
+    service.close();
+    cleanup();
+  }
+});
+
+test("Claude attach requires live inventory on the selected machine and clears on disconnect", async () => {
+  const { transport, dir, cleanup } = fixture();
+  const service = new RemoteMachines(dir, transport, undefined, () =>
+    Promise.resolve([
+      {
+        backgroundId: "bba1",
+        cwd: "/repo",
+        key: "a",
+        kind: "background",
+        startedAt: 123,
+        state: "attention",
+      },
+    ])
+  );
+  try {
+    const {
+      machines: [{ id }],
+    } = await service.execute({ action: "save", settings });
+    const request: TerminalRequest = {
+      action: "attach",
+      channel,
+      cols: 90,
+      id,
+      rows: 20,
+      target: { claude: "bba1" },
+    };
+    const attach = () => service.attach(request, () => {});
+    expect(attach).toThrow("unavailable");
+    await service.execute({ action: "agents" });
+    expect(attach).toThrow("unavailable");
+    await service.execute({ action: "agents", id });
+    expect(() =>
+      service.attach({ ...request, target: { claude: "anything" } }, () => {})
+    ).toThrow("unavailable");
+    expect(
+      remoteRequest.safeParse({ ...request, target: { claude: "-h" } }).success
+    ).toBe(false);
+    expect(
+      remoteRequest.safeParse({ ...request, target: { pane: "%1; exit" } })
+        .success
+    ).toBe(false);
+    attach();
+    await service.execute({ action: "disconnect", id });
+    await service.execute({ action: "connect", id });
+    expect(attach).toThrow("unavailable");
   } finally {
     service.close();
     cleanup();
