@@ -1,6 +1,6 @@
 {
   "name": "branchbase",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "A local control plane for running apps across Git worktrees.",
   "keywords": [
     "branchbase",

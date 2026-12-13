@@ -32,7 +32,7 @@ export interface RemoteTransport {
 
 // One SSH process per owned channel. Never reuse a multiplexed master or
 // forward the local authentication agent to a remote workspace.
-const flags = [
+export const sshFlags = [
   "-oBatchMode=yes",
   "-oStrictHostKeyChecking=yes",
   "-oForwardAgent=no",
@@ -45,6 +45,8 @@ const flags = [
   "none",
 ];
 const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
+
+export const remoteShell = (script: string) => `sh -c ${quote(script)}`;
 
 const inspectScript = (repositories: string[]) =>
   [
@@ -150,7 +152,7 @@ const inspect = async ({ host, repositories }: RemoteSettings) => {
   const { promise, resolve, reject } = Promise.withResolvers<string>();
   const proc = execFile(
     "ssh",
-    [...flags, "-T", "-oClearAllForwardings=yes", "--", host, "sh -s"],
+    [...sshFlags, "-T", "-oClearAllForwardings=yes", "--", host, "sh -s"],
     { maxBuffer: 2 * 1024 * 1024, timeout: 15_000 },
     // oxlint-disable-next-line promise/prefer-await-to-callbacks -- execFile exposes stdin alongside the bounded completion callback.
     (error, stdout, stderr) => {
@@ -179,7 +181,7 @@ const forward = async (
   const child = spawn(
     "ssh",
     [
-      ...flags,
+      ...sshFlags,
       "-T",
       "-oExitOnForwardFailure=yes",
       "-L",
@@ -223,7 +225,20 @@ const forward = async (
   }
 };
 
+// Only use the user's installed CLI. Never resolve an executable from a checkout.
+export const remoteClaude =
+  'for bin in "$HOME/.local/bin/claude" /opt/homebrew/bin/claude /usr/local/bin/claude /usr/bin/claude; do if [ -f "$bin" ] && [ -x "$bin" ]; then break; fi; done; [ -f "$bin" ] && [ -x "$bin" ] || exit 127';
 export const terminalCommand = (target: TerminalRequest["target"]) => {
+  if ("claude" in target) {
+    return remoteShell(
+      `${remoteClaude}; exec "$bin" attach ${quote(target.claude)}`
+    );
+  }
+  if ("pane" in target) {
+    // A %pane target also selects its window and pane on attach, even
+    // if the session currently has another window active (tmux 3.3a).
+    return `exec tmux attach-session -t ${quote(target.pane)}`;
+  }
   if ("session" in target) {
     return `exec tmux attach-session -t ${quote(target.session)}`;
   }
@@ -239,7 +254,7 @@ const attach: RemoteTransport["attach"] = (host, request, output) => {
   const child = Bun.spawn(
     [
       "ssh",
-      ...flags,
+      ...sshFlags,
       "-tt",
       "-oClearAllForwardings=yes",
       "--",

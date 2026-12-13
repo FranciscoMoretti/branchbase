@@ -21,6 +21,7 @@ export const remoteSettings = z
   .strict();
 const id = z.uuid();
 const port = z.number().int().min(1024).max(65_535);
+export const agentId = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/u);
 const session = z.string().regex(/^\$\d+$/u);
 const size = {
   cols: z.number().int().min(2).max(500),
@@ -31,6 +32,7 @@ const channel = z.string().regex(/^[a-f0-9]{32}$/u);
 export const remoteMachine = remoteSettings.extend({ id });
 export const remoteRequest = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("list") }),
+  z.strictObject({ action: z.literal("agents"), id: id.optional() }),
   z.strictObject({
     action: z.literal("save"),
     id: id.optional(),
@@ -45,6 +47,8 @@ export const remoteRequest = z.discriminatedUnion("action", [
     ...size,
     target: z.union([
       z.strictObject({ session }),
+      z.strictObject({ claude: agentId }),
+      z.strictObject({ pane: z.string().regex(/^%\d+$/u) }),
       z.strictObject({ path: directory }),
     ]),
   }),
@@ -78,7 +82,26 @@ export interface RemoteView extends RemoteMachine {
   reconnecting?: boolean;
   previews: { port: number; url: string; reconnecting?: boolean }[];
 }
+export interface ClaudeSession {
+  key: string;
+  cwd: string;
+  name?: string;
+  kind: "interactive" | "background";
+  state:
+    | "working"
+    | "attention"
+    | "idle"
+    | "done"
+    | "failed"
+    | "stopped"
+    | "unknown";
+  reason?: string;
+  startedAt: number;
+  backgroundId?: string;
+  pane?: string;
+}
 export interface RemoteResult {
+  agents?: ClaudeSession[];
   machines: RemoteView[];
   selected?: string;
   url?: string;

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 
+import { inspectClaudeAgents } from "../adapters/host/claude-agents";
 import { sshTransport } from "../adapters/host/remote-ssh";
 import type {
   RemoteTerminal,
@@ -11,6 +12,7 @@ import { readJsonFile, writeJsonFile } from "../adapters/persistence/json-file";
 import type { LocalRoutingEngine } from "../adapters/routing/portless";
 import { remoteMachine } from "../project/remote-contract";
 import type {
+  ClaudeSession,
   RemoteMachine,
   RemoteRequest,
   RemoteResult,
@@ -28,7 +30,32 @@ const onExit = async (channel: Tunnel, cleanup: () => void) => {
     cleanup();
   }
 };
-interface LiveMachine {
+const allowedTarget = (
+  live: LiveMachine,
+  target: TerminalRequest["target"]
+) => {
+  if ("claude" in target || "pane" in target) {
+    if (!live.agents || Date.now() - live.agents.time > 30_000) {
+      return false;
+    }
+    return live.agents.list.some((a) =>
+      "claude" in target
+        ? a.backgroundId === target.claude
+        : a.pane === target.pane
+    );
+  }
+  if (!live.snapshot.tmux) {
+    return false;
+  }
+  return "session" in target
+    ? live.snapshot.sessions.some((s) => s.id === target.session)
+    : live.snapshot.worktrees.some((t) => t.path === target.path);
+};
+interface AgentSource {
+  agentInspection?: Promise<ClaudeSession[]>;
+}
+interface LiveMachine extends AgentSource {
+  agents?: { list: ClaudeSession[]; time: number };
   snapshot: RemoteSnapshot;
   previews: Map<number, RemotePreview>;
   retrying?: boolean;
@@ -50,11 +77,15 @@ export class RemoteMachines {
   private readonly pending = new Map<string, symbol>();
   private closed = false;
   private readonly routing?: LocalRoutingEngine;
+  private readonly local: AgentSource = {};
+  private readonly inspectAgents: typeof inspectClaudeAgents;
   constructor(
     directory: string,
     transport: RemoteTransport = sshTransport,
-    routing?: LocalRoutingEngine
+    routing?: LocalRoutingEngine,
+    inspectAgents = inspectClaudeAgents
   ) {
+    this.inspectAgents = inspectAgents;
     this.routing = routing;
     this.file = path.join(directory, "machines.json");
     this.transport = transport;
@@ -126,10 +157,24 @@ export class RemoteMachines {
           this.refresh(machine, live, failures);
           return;
         }
+        // A manual refresh, edit or disconnect supersedes background polling.
+        const previous = live.snapshot;
         try {
-          await this.connect(machine, false);
+          const snapshot = await this.transport.inspect(machine);
+          if (
+            this.connections.get(machine.id) !== live ||
+            live.snapshot !== previous
+          ) {
+            return;
+          }
+          if (!this.pending.has(machine.id)) {
+            live.snapshot = snapshot;
+          }
+          this.refresh(machine, live);
         } catch {
-          this.refresh(machine, live, failures + 1);
+          if (live.snapshot === previous) {
+            this.refresh(machine, live, failures + 1);
+          }
         }
       },
       failures
@@ -223,19 +268,12 @@ export class RemoteMachines {
   }
   attach(request: TerminalRequest, output: (data: Uint8Array) => void) {
     const { id, target, channel } = request;
-    const snapshot = this.connections.get(id)?.snapshot;
-    if (!snapshot?.tmux) {
-      throw new Error("Connect to a machine with tmux installed.");
+    const live = this.connections.get(id);
+    if (!live || !allowedTarget(live, target)) {
+      throw new Error("Session or worktree unavailable. Refresh the machine.");
     }
     if (this.channels.has(channel) || this.channels.size >= 16) {
       throw new Error("Cannot open another terminal");
-    }
-    const allowed =
-      "session" in target
-        ? snapshot.sessions.some((s) => s.id === target.session)
-        : snapshot.worktrees.some((w) => w.path === target.path);
-    if (!allowed) {
-      throw new Error("Session or worktree unavailable. Refresh the machine.");
     }
     const terminal = this.transport.attach(
       this.machine(id).host,
@@ -255,6 +293,54 @@ export class RemoteMachines {
     void onExit(terminal, forget);
     return terminal;
   }
+  // Tabs polling the same machine share a single in-flight CLI call.
+  private async inspectOnce(source: AgentSource, host?: string) {
+    if (source.agentInspection) {
+      return source.agentInspection;
+    }
+    source.agentInspection = this.inspectAgents(host);
+    try {
+      return await source.agentInspection;
+    } finally {
+      source.agentInspection = undefined;
+    }
+  }
+  private async claudeSessions(id?: string): Promise<RemoteResult> {
+    if (!id) {
+      return { agents: await this.inspectOnce(this.local), machines: [] };
+    }
+    const live = this.connections.get(id);
+    if (!live) {
+      throw new Error("Connect before listing sessions");
+    }
+    const agents = await this.inspectOnce(live, this.machine(id).host);
+    if (this.connections.get(id) !== live) {
+      throw new Error("Machine disconnected");
+    }
+    live.agents = { list: agents, time: Date.now() };
+    return { agents, machines: [] };
+  }
+  private control(
+    request: Extract<
+      Exclude<RemoteRequest, TerminalRequest>,
+      { channel: string }
+    >
+  ) {
+    const entry = this.channels.get(request.channel);
+    if (!entry) {
+      throw new Error("Terminal detached");
+    }
+    entry.lease.refresh();
+    if (request.action === "input") {
+      entry.terminal.write(request.data);
+    } else if (request.action === "resize") {
+      entry.terminal.resize(request.cols, request.rows);
+    } else if (request.action === "detach") {
+      clearTimeout(entry.lease);
+      this.channels.delete(request.channel);
+      entry.terminal.close();
+    }
+  }
   async execute(
     request: Exclude<RemoteRequest, TerminalRequest>
   ): Promise<RemoteResult> {
@@ -262,21 +348,11 @@ export class RemoteMachines {
       throw new Error("Dashboard closed");
     }
     if ("channel" in request) {
-      const entry = this.channels.get(request.channel);
-      if (!entry) {
-        throw new Error("Terminal detached");
-      }
-      entry.lease.refresh();
-      if (request.action === "input") {
-        entry.terminal.write(request.data);
-      } else if (request.action === "resize") {
-        entry.terminal.resize(request.cols, request.rows);
-      } else if (request.action === "detach") {
-        clearTimeout(entry.lease);
-        this.channels.delete(request.channel);
-        entry.terminal.close();
-      }
+      this.control(request);
       return { machines: [] };
+    }
+    if (request.action === "agents") {
+      return this.claudeSessions(request.id);
     }
     if (request.action === "list") {
       return this.result();

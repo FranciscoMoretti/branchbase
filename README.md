@@ -112,6 +112,12 @@ Each preview uses a stable Portless hostname such as `cloud-pc-3000-a1b2c3d4.pre
 
 Only use machines and web apps you trust. Terminal input runs as your SSH user with that user's normal shell privileges. BranchBase saves connection names, destinations, and repository paths in the current profile's `machines.json`. SSH handles credentials. Terminal output and worktree snapshots stay in memory. Remote inventory uses read-only Git inspection and does not execute repository recipes. Keep the BranchBase daemon on loopback.
 
+## Claude Code sessions
+
+In BranchBase 0.9, open **Machines → All machines → Show sessions**. The dashboard checks `claude agents --json` on this Mac and each connected machine while the panel is visible. **Needs attention** brings blocked sessions, dialogs and failures to the top. Only session metadata is displayed. No transcript indexing, API key or Claude plugin is required.
+
+Use **Attach** for a remote background session or an interactive session inside tmux. For a background session on this Mac, copy the attach command to your terminal. See the [Claude Code guide](https://branchbase-docs.vercel.app/guides/claude-code) for setup, privacy and limitations.
+
 ## Codex integration
 
 BranchBase matches Codex tasks to worktrees using the task's exact canonical working directory. It exposes every matching non-archived top-level task; the UI may emphasize the newest one, but the backend does not discard the others.
