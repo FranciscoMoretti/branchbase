@@ -4,6 +4,7 @@
 @import "@fontsource-variable/geist";
 
 @source not "../../website";
+@source not "../../site";
 
 @custom-variant dark (&:is(.dark *));
 

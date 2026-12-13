@@ -1,0 +1,14 @@
+{
+  "name": "branchbase-site",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "dev": "vite",
+    "preview": "vite preview"
+  },
+  "devDependencies": {
+    "@fontsource-variable/geist": "^5.2.9",
+    "vite": "^8.0.0"
+  }
+}
