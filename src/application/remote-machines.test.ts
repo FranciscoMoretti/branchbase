@@ -350,6 +350,9 @@ test("concurrent tabs share one Claude inspection and retry after a failure", as
     const retried = await load();
     expect(retried.agents).toEqual([]);
     expect(calls).toBe(2);
+    const local = () => service.execute({ action: "agents" });
+    await Promise.all([local(), local(), load()]);
+    expect(calls).toBe(4);
   } finally {
     service.close();
     cleanup();

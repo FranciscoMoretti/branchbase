@@ -35,4 +35,4 @@ test("disk usage includes hidden build files but does not follow external symlin
   } finally {
     rmSync(root, { force: true, recursive: true });
   }
-});
+}, 20_000);

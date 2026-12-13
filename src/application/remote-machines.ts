@@ -51,8 +51,10 @@ const allowedTarget = (
     ? live.snapshot.sessions.some((s) => s.id === target.session)
     : live.snapshot.worktrees.some((t) => t.path === target.path);
 };
-interface LiveMachine {
+interface AgentSource {
   agentInspection?: Promise<ClaudeSession[]>;
+}
+interface LiveMachine extends AgentSource {
   agents?: { list: ClaudeSession[]; time: number };
   snapshot: RemoteSnapshot;
   previews: Map<number, RemotePreview>;
@@ -75,6 +77,7 @@ export class RemoteMachines {
   private readonly pending = new Map<string, symbol>();
   private closed = false;
   private readonly routing?: LocalRoutingEngine;
+  private readonly local: AgentSource = {};
   private readonly inspectAgents: typeof inspectClaudeAgents;
   constructor(
     directory: string,
@@ -290,22 +293,27 @@ export class RemoteMachines {
     void onExit(terminal, forget);
     return terminal;
   }
+  // Tabs polling the same machine share a single in-flight CLI call.
+  private async inspectOnce(source: AgentSource, host?: string) {
+    if (source.agentInspection) {
+      return source.agentInspection;
+    }
+    source.agentInspection = this.inspectAgents(host);
+    try {
+      return await source.agentInspection;
+    } finally {
+      source.agentInspection = undefined;
+    }
+  }
   private async claudeSessions(id?: string): Promise<RemoteResult> {
     if (!id) {
-      return { agents: await this.inspectAgents(), machines: [] };
+      return { agents: await this.inspectOnce(this.local), machines: [] };
     }
     const live = this.connections.get(id);
     if (!live) {
       throw new Error("Connect before listing sessions");
     }
-    // Multiple dashboard tabs can poll the same machine at once.
-    live.agentInspection ??= this.inspectAgents(this.machine(id).host);
-    let agents: ClaudeSession[];
-    try {
-      agents = await live.agentInspection;
-    } finally {
-      live.agentInspection = undefined;
-    }
+    const agents = await this.inspectOnce(live, this.machine(id).host);
     if (this.connections.get(id) !== live) {
       throw new Error("Machine disconnected");
     }
