@@ -297,23 +297,28 @@ Declare infrastructure definition files in `.branchbase.json` under `managedReso
 
 ## Documentation site
 
-The user guides live in `website/content` and use [Blume](https://useblume.dev). The docs are a separate private package, so their dependencies are not part of the BranchBase CLI installation. Use Node.js 22.19 or newer for Blume and Bun for package management:
+The [Blume](https://useblume.dev) site is a private Bun workspace in `website/`. Edit pages in `website/content/` and adjust each section’s `meta.ts` to order the sidebar. Contributor notes stay in `docs/`.
+
+Use Bun 1.3.11 and Node.js 22.19 or newer. Run these commands from the repository root.
 
 ```sh
-bun install --cwd website --frozen-lockfile
+bun install --frozen-lockfile
 bun run docs:dev
 ```
 
-Build and validate before publishing:
+Open the URL printed by Blume. For a different port, run `bun run docs:dev --port 4500`.
 
-```sh
-bun run docs:build
-bun run docs:validate
-```
+| Command | What it does |
+| --- | --- |
+| `bun run docs:validate` | Check internal links, images, and anchors in strict mode. |
+| `bun run docs:verify` | Validate and build in `website/.blume-verify/dist/` while the docs dev server runs. |
+| `bun run docs:build` | Validate and build the static site in `website/dist/` with the docs dev server stopped. |
+| `bun run docs:preview` | Build or restore the site, then serve the static output locally. |
+| `bun run build:all` | Build the dashboard and docs together, as in CI. |
 
-If the docs development server is running, use `bun run docs:build --isolated` to verify a build without interrupting it. That build stays in `website/.blume-verify/dist`.
+Turborepo caches the builds and link checks. The CLI packaging workflow uses `bun run build` for the dashboard alone. Blume and generated docs stay out of the published CLI.
 
-The static output is `website/dist`. Generated runtime files, build output, and local secrets are ignored. Set `deployment.site` in `website/blume.config.ts` when choosing the production domain to enable canonical URLs and the sitemap. No deployment is configured yet.
+Set `deployment.site` in `website/blume.config.ts` once a public domain is chosen to generate canonical URLs and a sitemap.
 
 ## License
 

@@ -1,0 +1,27 @@
+{
+  "$schema": "https://turborepo.com/schema.json",
+  "tasks": {
+    "//#build": {
+      "inputs": ["$TURBO_DEFAULT$", "!website/**"],
+      "outputs": ["dist/**"]
+    },
+    "build": {
+      "dependsOn": ["validate"],
+      "outputs": ["dist/**"]
+    },
+    "validate": {},
+    "verify": {
+      "dependsOn": ["validate"],
+      "outputs": [".blume-verify/dist/**"]
+    },
+    "dev": {
+      "cache": false,
+      "persistent": true
+    },
+    "preview": {
+      "dependsOn": ["build"],
+      "cache": false,
+      "persistent": true
+    }
+  }
+}

@@ -1,51 +1,39 @@
 ---
-title: More agents. More branches. One base.
-description: Run the apps your coding agents build side by side on your Mac.
+title: Run apps across Git worktrees
+description: Use BranchBase to run branches side by side, see which ports they use, and open the right preview from one dashboard.
 sidebar:
   label: Overview
 ---
 
-Manage their worktrees, services, and resource usage from one place with BranchBase.
+## Quick start
 
-Give each checkout its own application endpoints, share infrastructure when it makes sense, and select a separate instance when a branch needs different data. Use the dashboard or CLI to keep track of what is running as your agents work in parallel.
+With [Bun installed](/getting-started/installation), run these commands from your Git repository on macOS.
+
+```sh
+bun add --global branchbase
+bbase start --repo "$PWD"
+bbase dashboard --repo "$PWD"
+```
+
+You can inspect worktrees and running apps immediately. To launch an app from the dashboard, [configure your first project](/getting-started/first-project) and review its commands.
+
+## Common tasks
 
 <CardGroup cols={2}>
+  <Card title="Manage worktrees" href="/guides/worktrees" icon="git-branch">
+    Check disk space, RAM, and CPU before removing a checkout.
+  </Card>
   <Card
-    title="Start your first project"
-    href="/getting-started/first-project"
-    icon="play"
+    title="Connect a remote machine"
+    href="/guides/remote-machines"
+    icon="monitor"
   >
-    Connect a repository, review its commands, and open a running application.
+    Resume a terminal or open a remote app over SSH.
   </Card>
   <Card title="Share infrastructure" href="/resources" icon="database">
-    Connect several worktrees or projects to the same managed resource.
-  </Card>
-  <Card title="Manage worktrees" href="/guides/worktrees" icon="git-branch">
-    Inspect applications, disk usage, RAM, and CPU before removing a checkout.
+    Reuse a database across branches or isolate data for a migration.
   </Card>
   <Card title="Use the CLI" href="/reference/cli" icon="terminal">
-    Inspect status, read logs, and run commands with the right connections.
+    Check status, read logs, and run commands from your shell.
   </Card>
 </CardGroup>
-
-## Choose connections independently
-
-| Application checkout | Infrastructure selection | Why |
-| --- | --- | --- |
-| Main | Shared instance `0` | Normal development |
-| UI changes | Shared instance `0` | Reuse the same services |
-| Schema changes | Separate instance `1` | Work with different database state |
-| Integration checks | Separate instance `1` | Exercise that same schema |
-
-A profile records these choices. Application ports and infrastructure identity stay independent. Stopping one application preserves infrastructure that another active consumer still uses.
-
-## Start with observation
-
-You can add a project before creating configuration. BranchBase discovers Git worktrees and observes local listeners and resource use. To launch commands, add `.branchbase.json`, review the commands, and approve their fingerprint.
-
-BranchBase is **macOS-first** and uses **Bun**. Codex integration is optional. Docker is required only when your repository's infrastructure commands use it.
-
-<Callout type="note" title="BranchBase 0.7.0">
-  Use [Machines](/getting-started/installation#connect-a-linux-machine) to open
-  remote worktree terminals and private web previews over SSH.
-</Callout>
