@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { existsSync } from "node:fs";
+import { accessSync, constants, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -8,7 +8,7 @@ import { z } from "zod";
 
 import { agentId } from "../../project/remote-contract";
 import type { ClaudeSession } from "../../project/remote-contract";
-import { remoteClaude, sshFlags } from "./remote-ssh";
+import { remoteClaude, remoteShell, sshFlags } from "./remote-ssh";
 
 const run = promisify(execFile);
 const entry = z.object({
@@ -101,15 +101,24 @@ export const parseClaudeAgents = (output: string): ClaudeSession[] => {
   return sessions;
 };
 const inspectRemote = `${remoteClaude}; cd "$HOME" || exit 1; "$bin" agents --json </dev/null || exit 1; printf '\\0'; tmux list-panes -a -F '#{pane_pid} #{pane_id}' 2>/dev/null || :; printf '\\0'; ps -e -o pid=,ppid= 2>/dev/null || :`;
-export const inspectClaudeAgents = async (host?: string) => {
-  const home = homedir();
-  const local = [
+const executable = (file: string) => {
+  try {
+    accessSync(file, constants.X_OK);
+    return statSync(file).isFile();
+  } catch {
+    return false;
+  }
+};
+const localClaude = (home: string) =>
+  [
     path.join(home, ".local/bin/claude"),
     "/opt/homebrew/bin/claude",
     "/usr/local/bin/claude",
     "/usr/bin/claude",
-  ].find((p) => existsSync(p));
-  const binary = host ? "ssh" : local;
+  ].find(executable);
+export const inspectClaudeAgents = async (host?: string) => {
+  const home = homedir();
+  const binary = host ? "ssh" : localClaude(home);
   if (!binary) {
     throw new Error("Install Claude Code to see sessions on this Mac.");
   }
@@ -120,7 +129,7 @@ export const inspectClaudeAgents = async (host?: string) => {
         "-oClearAllForwardings=yes",
         "--",
         host,
-        inspectRemote,
+        remoteShell(inspectRemote),
       ]
     : ["agents", "--json"];
   try {

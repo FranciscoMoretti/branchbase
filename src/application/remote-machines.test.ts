@@ -328,3 +328,30 @@ test("Claude attach requires live inventory on the selected machine and clears o
     cleanup();
   }
 });
+
+test("concurrent tabs share one Claude inspection and retry after a failure", async () => {
+  const { transport, dir, cleanup } = fixture();
+  let calls = 0;
+  const first = Promise.withResolvers<never>();
+  const service = new RemoteMachines(dir, transport, undefined, () => {
+    calls += 1;
+    return calls === 1 ? first.promise : Promise.resolve([]);
+  });
+  try {
+    const {
+      machines: [{ id }],
+    } = await service.execute({ action: "save", settings });
+    const load = () => service.execute({ action: "agents", id });
+    const pending = Promise.allSettled([load(), load()]);
+    expect(calls).toBe(1);
+    first.reject(new Error("SSH unavailable"));
+    const results = await pending;
+    expect(results.map((row) => row.status)).toEqual(["rejected", "rejected"]);
+    const retried = await load();
+    expect(retried.agents).toEqual([]);
+    expect(calls).toBe(2);
+  } finally {
+    service.close();
+    cleanup();
+  }
+});

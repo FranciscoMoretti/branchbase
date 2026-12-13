@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 
 import { parseClaudeAgents } from "./claude-agents";
-import { terminalCommand } from "./remote-ssh";
+import { remoteShell, terminalCommand } from "./remote-ssh";
 
 const base = { cwd: "/repo", kind: "interactive", startedAt: 1234 };
 test("Claude sessions are matched to panes by PID ancestry even in the same worktree", () => {
@@ -57,7 +57,17 @@ test("native background state takes precedence over idle and untrusted status de
   ]);
   expect(JSON.stringify(list)).not.toContain("private");
   expect(list[0].backgroundId).toBe("b3a5");
-  expect(terminalCommand({ claude: "b3a5" })).toEndWith("attach 'b3a5'");
+  expect(terminalCommand({ claude: "b3a5" })).toStartWith("sh -c ");
+  expect(terminalCommand({ claude: "b3a5" })).toContain("b3a5");
   expect(() => parseClaudeAgents("not json")).toThrow();
   expect(() => parseClaudeAgents("[{}]")).toThrow("Unsupported");
+});
+
+test("the login shell passes quoted scripts intact to sh", () => {
+  const script = remoteShell(
+    "for name in 'one two' 'three'; do printf '%s\\n' \"$name\"; done"
+  );
+  const result = Bun.spawnSync(["/bin/sh", "-c", script]);
+  expect(result.exitCode).toBe(0);
+  expect(result.stdout.toString()).toBe("one two\nthree\n");
 });

@@ -46,6 +46,8 @@ export const sshFlags = [
 ];
 const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 
+export const remoteShell = (script: string) => `sh -c ${quote(script)}`;
+
 const inspectScript = (repositories: string[]) =>
   [
     "set -e",
@@ -225,10 +227,12 @@ const forward = async (
 
 // Only use the user's installed CLI. Never resolve an executable from a checkout.
 export const remoteClaude =
-  'for bin in "$HOME/.local/bin/claude" /usr/local/bin/claude /usr/bin/claude; do if [ -x "$bin" ]; then break; fi; done; [ -x "$bin" ] || exit 127';
+  'for bin in "$HOME/.local/bin/claude" /usr/local/bin/claude /usr/bin/claude; do if [ -f "$bin" ] && [ -x "$bin" ]; then break; fi; done; [ -f "$bin" ] && [ -x "$bin" ] || exit 127';
 export const terminalCommand = (target: TerminalRequest["target"]) => {
   if ("claude" in target) {
-    return `${remoteClaude}; exec "$bin" attach ${quote(target.claude)}`;
+    return remoteShell(
+      `${remoteClaude}; exec "$bin" attach ${quote(target.claude)}`
+    );
   }
   if ("pane" in target) {
     return `exec tmux attach-session -t ${quote(target.pane)}`;

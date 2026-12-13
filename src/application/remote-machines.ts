@@ -52,6 +52,7 @@ const allowedTarget = (
     : live.snapshot.worktrees.some((t) => t.path === target.path);
 };
 interface LiveMachine {
+  agentInspection?: Promise<ClaudeSession[]>;
   agents?: { list: ClaudeSession[]; time: number };
   snapshot: RemoteSnapshot;
   previews: Map<number, RemotePreview>;
@@ -297,7 +298,14 @@ export class RemoteMachines {
     if (!live) {
       throw new Error("Connect before listing sessions");
     }
-    const agents = await this.inspectAgents(this.machine(id).host);
+    // Multiple dashboard tabs can poll the same machine at once.
+    live.agentInspection ??= this.inspectAgents(this.machine(id).host);
+    let agents: ClaudeSession[];
+    try {
+      agents = await live.agentInspection;
+    } finally {
+      live.agentInspection = undefined;
+    }
     if (this.connections.get(id) !== live) {
       throw new Error("Machine disconnected");
     }
