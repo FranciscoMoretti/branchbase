@@ -17,6 +17,7 @@ export class RemotePreview {
   url = "";
   reconnecting = false;
   private closed = false;
+  private cleanup?: Promise<void>;
   private tunnel?: Tunnel;
   private timer?: ReturnType<typeof setTimeout>;
   private failures = 0;
@@ -39,6 +40,7 @@ export class RemotePreview {
     this.closed = true;
     clearTimeout(this.timer);
     this.tunnel?.close();
+    return this.cleanup;
   }
   private retry() {
     if (this.closed) {
@@ -83,7 +85,7 @@ export class RemotePreview {
       throw error;
     }
   }
-  async open() {
+  async open(attempt = 0): Promise<void> {
     const { tunnel, local } = await this.bind(2);
     this.tunnel = tunnel;
     const hostname = previewHostname(this.machine, this.port);
@@ -106,7 +108,7 @@ export class RemotePreview {
       }
       this.retry();
     };
-    void (async () => {
+    this.cleanup = (async () => {
       try {
         await tunnel.exited;
       } catch {
@@ -132,6 +134,9 @@ export class RemotePreview {
         await this.routing?.deactivate(route);
       } catch {
         // Leave a conflicting route untouched.
+      }
+      if (ended && !this.closed && attempt < 2) {
+        return this.open(attempt + 1);
       }
       throw error;
     }

@@ -121,13 +121,16 @@ export class DevelopmentRouting implements LocalRoutingEngine {
   async activate(route: LocalRoute): Promise<void> {
     await this.prepare();
     const current = routeInStore(this.store, route.hostname);
-    if (current && current.port !== route.port) {
+    if (
+      current &&
+      (current.port !== route.port || current.pid !== (route.ownerPid ?? 0))
+    ) {
       throw new Error(
         `${route.hostname} is already routed to backing port ${current.port}`
       );
     }
     if (!current) {
-      this.store.addRoute(route.hostname, route.port, 0);
+      this.store.addRoute(route.hostname, route.port, route.ownerPid ?? 0);
     }
     await pollUntil(
       async () =>
@@ -155,7 +158,7 @@ export class DevelopmentRouting implements LocalRoutingEngine {
     if (!current) {
       return Promise.resolve();
     }
-    if (current.port !== route.port) {
+    if (current.port !== route.port || current.pid !== (route.ownerPid ?? 0)) {
       return Promise.reject(
         new Error(
           `Refusing to remove ${route.hostname}; it points to backing port ${current.port}`
@@ -163,7 +166,7 @@ export class DevelopmentRouting implements LocalRoutingEngine {
       );
     }
     this.verifiedRoutes.delete(routeKey(route.hostname, route.port));
-    this.store.removeRoute(route.hostname, 0);
+    this.store.removeRoute(route.hostname, route.ownerPid ?? 0);
     return pollUntil(
       async () =>
         (await observePortlessRoute(this.url(route.hostname))) ===

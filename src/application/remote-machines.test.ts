@@ -231,7 +231,9 @@ test("retries a bind collision and restores the same named route after interrupt
   let attempt = 0;
   const interrupted = Promise.withResolvers<null>();
   const restored = Promise.withResolvers<null>();
-  transport.forward = () => {
+  let localPort = 0;
+  transport.forward = (_host, _port, local) => {
+    localPort = local;
     attempt += 1;
     if (attempt === 1) {
       return Promise.reject(new Error("Address already in use"));
@@ -257,7 +259,7 @@ test("retries a bind collision and restores the same named route after interrupt
     expect(routes.size).toBe(0);
     await Bun.sleep(1150);
     expect(attempt).toBe(3);
-    expect(routes.size).toBe(1);
+    expect([...routes.values()]).toEqual([localPort]);
     const reopened = await service.execute(action);
     expect(reopened.url).toBe(opened.url);
     await service.execute({ action: "disconnect", id });
