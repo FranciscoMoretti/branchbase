@@ -75,7 +75,8 @@ export interface RemoteSnapshot {
 }
 export interface RemoteView extends RemoteMachine {
   snapshot?: RemoteSnapshot;
-  previews: { port: number; url: string }[];
+  reconnecting?: boolean;
+  previews: { port: number; url: string; reconnecting?: boolean }[];
 }
 export interface RemoteResult {
   machines: RemoteView[];

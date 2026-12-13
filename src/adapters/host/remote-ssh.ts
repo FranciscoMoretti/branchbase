@@ -1,6 +1,7 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
+import { createInterface } from "node:readline";
 
 import type {
   RemoteSettings,
@@ -8,8 +9,10 @@ import type {
   TerminalRequest,
 } from "../../project/remote-contract";
 import { parseCwds, parseListeners } from "./host-observation";
+import { reconnectingTerminal } from "./reconnecting-terminal";
 
 export interface Tunnel {
+  pid?: number;
   close: () => void;
   exited: Promise<unknown>;
 }
@@ -204,14 +207,16 @@ const forward = async (
     child.kill();
   };
   try {
-    const ready = once(child.stdout, "data", {
+    const lines = createInterface({ input: child.stdout });
+    const ready = once(lines, "line", {
       signal: AbortSignal.timeout(12_000),
     });
     const data = await Promise.race([ready, exited]);
-    if (data?.[0].toString().trim() !== "ready") {
+    lines.close();
+    if (data?.[0] !== "ready") {
       throw new Error(message || "Could not start SSH forwarding");
     }
-    return { close, exited };
+    return { close, exited, pid: child.pid };
   } catch (error) {
     close();
     throw error;
@@ -276,4 +281,8 @@ const attach: RemoteTransport["attach"] = (host, request, output) => {
   };
 };
 
-export const sshTransport: RemoteTransport = { attach, forward, inspect };
+export const sshTransport: RemoteTransport = {
+  attach: reconnectingTerminal(attach),
+  forward,
+  inspect,
+};

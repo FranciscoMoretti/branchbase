@@ -143,25 +143,38 @@ export const fetchLogs = async (
   return body.lines;
 };
 
-export const runCommand = async <Name extends BranchBaseCommandName>(
-  command: Name,
-  input: BranchBaseCommandInput<NoInfer<Name>>
-): Promise<BranchBaseCommandResult<Name>> => {
-  const validated = parseCommandInput(command, input);
-  const send = async (): Promise<Response> =>
-    request(`/api/commands/${command}`, {
-      body: JSON.stringify(validated),
+export const authenticatedPost = async (
+  path: string,
+  body: unknown,
+  signal?: AbortSignal
+) => {
+  const send = async () =>
+    request(path, {
+      body: JSON.stringify(body),
       headers: {
         "content-type": "application/json",
         "x-branchbase-token": await token(),
       },
       method: "POST",
+      signal,
     });
-  let response = await send();
-  if (response.status === 403) {
-    sessionToken = null;
-    response = await send();
+  const response = await send();
+  if (response.status !== 403) {
+    return response;
   }
+  await response.body?.cancel();
+  sessionToken = null;
+  return send();
+};
+export const runCommand = async <Name extends BranchBaseCommandName>(
+  command: Name,
+  input: BranchBaseCommandInput<NoInfer<Name>>
+): Promise<BranchBaseCommandResult<Name>> => {
+  const validated = parseCommandInput(command, input);
+  const response = await authenticatedPost(
+    `/api/commands/${command}`,
+    validated
+  );
   return parseCommandResult(command, await responseJson(response));
 };
 

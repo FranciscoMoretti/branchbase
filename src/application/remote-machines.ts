@@ -8,7 +8,7 @@ import type {
   Tunnel,
 } from "../adapters/host/remote-ssh";
 import { readJsonFile, writeJsonFile } from "../adapters/persistence/json-file";
-import { reserveBackingPort } from "../app-group/readiness";
+import type { LocalRoutingEngine } from "../adapters/routing/portless";
 import { remoteMachine } from "../project/remote-contract";
 import type {
   RemoteMachine,
@@ -17,6 +17,7 @@ import type {
   RemoteSnapshot,
   TerminalRequest,
 } from "../project/remote-contract";
+import { RemotePreview } from "./remote-preview";
 
 const onExit = async (channel: Tunnel, cleanup: () => void) => {
   try {
@@ -29,8 +30,10 @@ const onExit = async (channel: Tunnel, cleanup: () => void) => {
 };
 interface LiveMachine {
   snapshot: RemoteSnapshot;
-  previews: Map<number, Tunnel & { url: string }>;
-  opening: Set<number>;
+  previews: Map<number, RemotePreview>;
+  retrying?: boolean;
+  timer?: ReturnType<typeof setTimeout>;
+  opening: Map<number, RemotePreview>;
 }
 export class RemoteMachines {
   private readonly file: string;
@@ -46,7 +49,13 @@ export class RemoteMachines {
   >();
   private readonly pending = new Map<string, symbol>();
   private closed = false;
-  constructor(directory: string, transport: RemoteTransport = sshTransport) {
+  private readonly routing?: LocalRoutingEngine;
+  constructor(
+    directory: string,
+    transport: RemoteTransport = sshTransport,
+    routing?: LocalRoutingEngine
+  ) {
+    this.routing = routing;
     this.file = path.join(directory, "machines.json");
     this.transport = transport;
   }
@@ -68,8 +77,10 @@ export class RemoteMachines {
           ...machine,
           previews: Array.from(live?.previews ?? [], ([port, tunnel]) => ({
             port,
+            reconnecting: tunnel.reconnecting,
             url: tunnel.url,
           })),
+          reconnecting: live?.retrying,
           snapshot: live?.snapshot,
         };
       }),
@@ -88,16 +99,44 @@ export class RemoteMachines {
     }
     const live = this.connections.get(id);
     this.connections.delete(id);
-    for (const tunnel of live?.previews.values() ?? []) {
-      tunnel.close();
+    clearTimeout(live?.timer);
+    for (const preview of live?.opening.values() ?? []) {
+      void preview.close();
     }
+    return Promise.all(
+      Array.from(live?.previews.values() ?? [], (preview) => preview.close())
+    );
   }
   close() {
     this.closed = true;
     this.pending.clear();
     for (const id of this.connections.keys()) {
-      this.disconnect(id);
+      void this.disconnect(id);
     }
+  }
+  private refresh(machine: RemoteMachine, live: LiveMachine, failures = 0) {
+    if (this.connections.get(machine.id) !== live) {
+      return;
+    }
+    clearTimeout(live.timer);
+    live.retrying = failures > 0;
+    live.timer = setTimeout(
+      async () => {
+        if (this.pending.has(machine.id)) {
+          this.refresh(machine, live, failures);
+          return;
+        }
+        try {
+          await this.connect(machine, false);
+        } catch {
+          this.refresh(machine, live, failures + 1);
+        }
+      },
+      failures
+        ? Math.min(60_000, 2000 * 2 ** Math.min(5, failures - 1))
+        : 12_000
+    );
+    live.timer.unref();
   }
   private async connect(machine: RemoteMachine, save: boolean) {
     const { id } = machine;
@@ -117,17 +156,21 @@ export class RemoteMachines {
           throw new Error("This SSH host has already been added.");
         }
         writeJsonFile(this.file, [...machines, machine]);
-        this.disconnect(id);
+        void this.disconnect(id);
       }
       const current = this.connections.get(id);
       if (current) {
         current.snapshot = snapshot;
       } else {
         this.connections.set(id, {
-          opening: new Set(),
+          opening: new Map(),
           previews: new Map(),
           snapshot,
         });
+      }
+      const connected = this.connections.get(id);
+      if (connected) {
+        this.refresh(machine, connected);
       }
       return this.result(id);
     } finally {
@@ -137,7 +180,7 @@ export class RemoteMachines {
     }
   }
   private async preview(machine: RemoteMachine, port: number) {
-    const { id, host } = machine;
+    const { id } = machine;
     const live = this.connections.get(id);
     if (!live) {
       throw new Error("Connect before opening a preview");
@@ -152,26 +195,28 @@ export class RemoteMachines {
     if (live.previews.size + live.opening.size >= 16) {
       throw new Error("Close another preview first");
     }
-    live.opening.add(port);
     try {
-      const reservation = await reserveBackingPort(new Set());
-      const local = reservation.port;
-      await reservation.release();
-      const tunnel = await this.transport.forward(host, port, local);
+      const preview = new RemotePreview(
+        machine,
+        port,
+        this.transport,
+        this.routing
+      );
+      live.opening.set(port, preview);
+      try {
+        await preview.open();
+      } catch (error) {
+        if (this.connections.get(id) !== live) {
+          throw new Error("Machine disconnected", { cause: error });
+        }
+        throw error;
+      }
       if (this.connections.get(id) !== live) {
-        tunnel.close();
+        await preview.close();
         throw new Error("Machine disconnected");
       }
-      const url = `http://127.0.0.1:${local}/`;
-      const active = { ...tunnel, url };
-      live.previews.set(port, active);
-      const forget = () => {
-        if (live.previews.get(port) === active) {
-          live.previews.delete(port);
-        }
-      };
-      void onExit(tunnel, forget);
-      return this.result(id, url);
+      live.previews.set(port, preview);
+      return this.result(id, preview.url);
     } finally {
       live.opening.delete(port);
     }
@@ -256,7 +301,7 @@ export class RemoteMachines {
       }
       case "stop-preview": {
         const previews = this.connections.get(id)?.previews;
-        previews?.get(request.port)?.close();
+        await previews?.get(request.port)?.close();
         previews?.delete(request.port);
         return this.result(id);
       }
@@ -265,11 +310,11 @@ export class RemoteMachines {
           this.file,
           this.saved().filter((item) => item.id !== id)
         );
-        this.disconnect(id);
+        await this.disconnect(id);
         return this.result();
       }
       case "disconnect": {
-        this.disconnect(id);
+        await this.disconnect(id);
         return this.result(id);
       }
       default: {
