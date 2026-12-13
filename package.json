@@ -1,6 +1,6 @@
 {
   "name": "branchbase",
-  "version": "0.7.1",
+  "version": "0.8.0",
   "description": "A local control plane for running apps across Git worktrees.",
   "keywords": [
     "branchbase",
@@ -12,7 +12,7 @@
     "local-development",
     "ports"
   ],
-  "homepage": "https://github.com/FranciscoMoretti/BranchBase",
+  "homepage": "https://branchbase.vercel.app",
   "bugs": "https://github.com/FranciscoMoretti/BranchBase/issues",
   "license": "Apache-2.0",
   "repository": {
@@ -24,6 +24,7 @@
     "branchbase": "scripts/daemon.ts"
   },
   "workspaces": [
+    "site",
     "website"
   ],
   "files": [
@@ -57,6 +58,8 @@
     "test:pack": "bun scripts/test-packed-artifact.ts",
     "test:types": "tsc --noEmit",
     "lint:fix": "ultracite fix",
+    "site:dev": "turbo run dev --filter=branchbase-site --",
+    "site:build": "turbo run build --filter=branchbase-site",
     "docs:dev": "turbo run dev --filter=branchbase-docs --",
     "docs:build": "turbo run build --filter=branchbase-docs",
     "docs:validate": "turbo run validate --filter=branchbase-docs",

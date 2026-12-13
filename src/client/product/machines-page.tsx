@@ -4,7 +4,6 @@ import {
   GitBranchIcon,
   PlusIcon,
   RefreshCwIcon,
-  ServerIcon,
   TerminalIcon,
   XIcon,
   SettingsIcon,
@@ -24,6 +23,7 @@ import {
 } from "../components/ui/dialog";
 import { Input } from "../components/ui/input";
 import { Textarea } from "../components/ui/textarea";
+import { MachineDashboard } from "./machine-dashboard";
 import { Blank, PageHeading, CopyButton } from "./primitives";
 import { remoteAction } from "./remote-api";
 import type { ConsoleTarget } from "./remote-terminal";
@@ -402,14 +402,17 @@ const useMachines = () => {
     retry: false,
   });
   const machines = query.data?.machines ?? [];
-  const selected = machines.find((item) => item.id === id) ?? machines[0];
+  const selected = machines.find((item) => item.id === id);
   const snapshot = selected?.snapshot;
   const action = useMutation({
     mutationFn: remoteAction,
-    onSuccess: async (result) => {
+    onSuccess: async (result, variables) => {
       await client.cancelQueries({ queryKey: key });
       client.setQueryData(key, result);
-      if (result.selected) {
+      if (variables.action === "remove") {
+        setId("");
+      }
+      if (variables.action === "save" && result.selected) {
         setId(result.selected);
       }
       setForm(null);
@@ -417,13 +420,13 @@ const useMachines = () => {
   });
   const busy = action.isPending;
   const connectLabel = busy ? "Connecting…" : "Connect";
-  const open = (port: number) => {
+  const open = (port: number, machineId = id) => {
     const popup = window.open("about:blank", "_blank");
     if (popup) {
       popup.opener = null;
     }
     action.mutate(
-      { action: "preview", id: selected.id, port },
+      { action: "preview", id: machineId, port },
       {
         onError: () => popup?.close(),
         onSuccess: (result) => {
@@ -488,18 +491,20 @@ const MachinesPage = () => {
       onSave={(settings) =>
         action.mutate({
           action: "save",
-          id: form === "edit" ? selected.id : undefined,
+          id: form === "edit" ? selected?.id : undefined,
           settings,
         })
       }
-      onRemove={() => action.mutate({ action: "remove", id: selected.id })}
+      onRemove={() =>
+        selected && action.mutate({ action: "remove", id: selected.id })
+      }
     />
   );
   return (
     <>
       <PageHeading
         title="Machines"
-        description="Access remote worktrees, terminals and private previews over SSH."
+        description="Worktrees on this Mac and your connected SSH hosts."
       >
         <Button onClick={() => startForm("add")} disabled={busy}>
           <PlusIcon />
@@ -512,36 +517,39 @@ const MachinesPage = () => {
         </p>
       )}
       {query.isPending && <output className={subtle}>Loading machines…</output>}
-      {!query.isPending && !query.error && !selected && (
-        <div className="mt-6 rounded-lg border py-10">
-          <Blank
-            title="Connect your first machine"
-            description="Start with a Linux host you trust. Use tmux for persistent terminals and lsof for port detection."
-          >
-            <ServerIcon className="text-muted-foreground size-6" />
-          </Blank>
-        </div>
+      {!selected && (
+        <>
+          <MachineDashboard
+            busy={busy}
+            machines={machines}
+            choose={(id) => {
+              setId(id);
+              action.reset();
+            }}
+            connect={(id) => action.mutate({ action: "connect", id })}
+            open={open}
+            terminal={setCurrent}
+          />
+          {!form && action.error && (
+            <p role="alert" className="text-destructive">
+              {action.error.message}
+            </p>
+          )}
+        </>
       )}
       {selected && (
         <div className="mt-5 grid min-w-0 gap-7 text-[13px]">
-          <div className="flex flex-wrap items-center gap-2 empty:hidden">
-            {machines.length > 1 &&
-              machines.map((item) => (
-                <Button
-                  key={item.id}
-                  variant={selected.id === item.id ? "secondary" : "ghost"}
-                  aria-pressed={selected.id === item.id}
-                  onClick={() => {
-                    setId(item.id);
-                    action.reset();
-                  }}
-                  disabled={busy}
-                >
-                  <ServerIcon />
-                  {item.name}
-                </Button>
-              ))}
-          </div>
+          <Button
+            className="justify-self-start"
+            variant="ghost"
+            onClick={() => {
+              setId("");
+              action.reset();
+            }}
+            disabled={busy}
+          >
+            ← All machines
+          </Button>
           <div className="flex flex-wrap items-center gap-2 border-b pb-4">
             <div className={detail}>
               <h2 className="truncate text-base font-semibold">

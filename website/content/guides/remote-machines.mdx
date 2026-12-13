@@ -32,6 +32,12 @@ A successful check exits silently. If it fails, check your SSH key or agent. Con
 3. Under **Repository paths**, enter one absolute path per line, such as `/home/alex/code/atlas`. Leave this blank if you only need existing tmux sessions or a preview by port.
 4. Select **Save and connect**. BranchBase lists the worktrees and terminal sessions it finds.
 
+## Find a worktree across machines
+
+Select **All machines** to see your Mac and connected hosts together. Search by branch, repository, host, or port. For example, `atlas 3210` finds a matching app even if two machines have the same checkout path.
+
+Choose **Inspect** to manage a local checkout or **Terminal** for a remote shell. Select a remote machine’s name to see all its tmux sessions, open a preview by port, or disconnect.
+
 ## Resume Claude Code
 
 Choose **Terminal** beside a worktree to open its tmux session. If Claude Code is installed on the host, run `claude` there.

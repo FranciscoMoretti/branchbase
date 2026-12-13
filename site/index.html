@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="description"
+      content="Run Git worktrees side by side on macOS. Open app previews, manage shared services and reconnect to remote terminals over SSH."
+    />
+    <title>BranchBase — One dashboard for your Git worktrees</title>
+    <link rel="icon" href="./favicon.svg" />
+    <link rel="canonical" href="https://branchbase.vercel.app/" />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <header>
+      <a class="brand" href="/"
+        ><img src="./favicon.svg" alt="" width="27" height="27" />BranchBase</a
+      >
+      <nav aria-label="Main">
+        <a href="https://branchbase-docs.vercel.app/">Docs</a
+        ><a href="https://github.com/FranciscoMoretti/branchbase">GitHub ↗</a>
+      </nav>
+    </header>
+    <main>
+      <section class="intro">
+        <div class="pitch">
+          <small><span></span>Open source · macOS</small>
+          <h1>One home for <em>every worktree.</em></h1>
+          <p>
+            Run branches side by side. Find the right preview, check what’s
+            running, and pick up a terminal on your Linux machine.
+          </p>
+          <div class="actions">
+            <a
+              class="cta"
+              href="https://branchbase-docs.vercel.app/getting-started/installation"
+              >Get started <span>→</span></a
+            >
+            <button type="button" id="copy" aria-label="Copy install command">
+              <code>bun add -g branchbase</code
+              ><svg
+                width="16"
+                height="16"
+                viewBox="0 0 20 20"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.5"
+              >
+                <rect x="7" y="7" width="10" height="10" rx="2" />
+                <path
+                  d="M4 13H3a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v1"
+                />
+              </svg>
+            </button>
+          </div>
+          <output id="notice" aria-live="polite"></output>
+        </div>
+        <div
+          class="demo"
+          role="group"
+          aria-label="Interactive worktree example"
+        >
+          <div class="panel">
+            <div class="chrome">
+              <span>● ● ●</span><strong>Atlas</strong><span>⌘ K</span>
+            </div>
+            <div class="inside">
+              <div class="caption">Worktrees <span>3</span></div>
+              <div class="rows">
+                <svg viewBox="0 0 46 156" aria-hidden="true">
+                  <g fill="none" stroke-width="2">
+                    <path d="M12 0v156" stroke="#d6d4e5" />
+                    <path
+                      d="M12 27c0 36 23 15 23 51M12 78c0 36 23 15 23 51"
+                      stroke="#9574ea"
+                    />
+                    <g fill="white" stroke="#694ed0" stroke-width="3">
+                      <circle cx="12" cy="27" r="5" />
+                      <circle cx="35" cy="78" r="5" />
+                      <circle cx="35" cy="129" r="5" />
+                    </g>
+                  </g>
+                </svg>
+                <div>
+                  <button type="button" aria-pressed="false">
+                    main <i>Running</i></button
+                  ><button type="button" aria-pressed="true">
+                    feat/invitations <i>Running</i></button
+                  ><button type="button" aria-pressed="false">
+                    fix/sidebar <i>Stopped</i>
+                  </button>
+                </div>
+              </div>
+              <div class="terminal">
+                <div><span>Terminal</span><span id="host">Cloud PC</span></div>
+                <pre id="log" aria-live="polite">$ git branch --show-current
+feat/invitations
+$ bun run dev
+<span>✓ Ready on port 3010</span></pre>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+      <section class="guides" aria-label="Product guides">
+        <a href="https://branchbase-docs.vercel.app/guides/worktrees"
+          ><b>01 / Worktrees</b>
+          <h2>Keep apps apart <span>↗</span></h2>
+          <p>
+            Give each branch its own ports. Check disk and memory use before
+            cleaning up old worktrees.
+          </p></a
+        >
+        <a href="https://branchbase-docs.vercel.app/guides/remote-machines"
+          ><b>02 / Remote machines</b>
+          <h2>Return to your shell <span>↗</span></h2>
+          <p>
+            Leave Claude Code running in tmux. Reattach over SSH and open a
+            private browser preview.
+          </p></a
+        >
+        <a href="https://branchbase-docs.vercel.app/resources"
+          ><b>03 / Infrastructure</b>
+          <h2>Share on purpose <span>↗</span></h2>
+          <p>
+            Reuse a development database across branches or start a separate
+            instance for a migration.
+          </p></a
+        >
+      </section>
+    </main>
+    <footer>
+      BranchBase
+      <a href="https://github.com/FranciscoMoretti/branchbase/blob/main/LICENSE"
+        >Apache 2.0</a
+      ><a href="https://branchbase-docs.vercel.app/reference/cli"
+        >CLI reference →</a
+      >
+    </footer>
+    <script type="module" src="./site.js"></script>
+  </body>
+</html>

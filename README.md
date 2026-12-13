@@ -4,6 +4,8 @@ BranchBase is an open-source, macOS-first local development control plane for Gi
 
 Use it when you regularly create worktrees, run several copies of the same app, or have multiple Codex tasks working in the same repository.
 
+[Website](https://branchbase.vercel.app) · [Documentation](https://branchbase-docs.vercel.app) · [Remote machines](https://branchbase-docs.vercel.app/guides/remote-machines)
+
 ## What it gives you
 
 - One dashboard for every worktree in a repository.
@@ -95,6 +97,8 @@ After upgrading or switching installations, daemon startup, status, dashboard op
 See [Architecture](docs/architecture.md) for module ownership and dependency rules.
 
 ## Remote machines
+
+**Machines → All machines** lists local and connected remote worktrees together. Search by machine, repository, branch, or port. Select **Inspect** for a local worktree or **Terminal** for a remote worktree. Select a machine name for session and connection controls.
 
 Open **Machines → Add machine** on your Mac to connect to a trusted Linux host. BranchBase 0.7 uses your system SSH client. You can use a Tailscale name, an SSH alias, or `user@hostname`. The host needs no BranchBase installation, public dashboard, or extra inbound port.
 
@@ -314,11 +318,11 @@ Open the URL printed by Blume. For a different port, run `bun run docs:dev --por
 | `bun run docs:verify` | Validate and build in `website/.blume-verify/dist/` while the docs dev server runs. |
 | `bun run docs:build` | Validate and build the static site in `website/dist/` with the docs dev server stopped. |
 | `bun run docs:preview` | Build or restore the site, then serve the static output locally. |
-| `bun run build:all` | Build the dashboard and docs together, as in CI. |
+| `bun run build:all` | Build the dashboard, homepage, and docs together, as in CI. |
 
 Turborepo caches the builds and link checks. The CLI packaging workflow uses `bun run build` for the dashboard alone. Blume and generated docs stay out of the published CLI.
 
-Set `deployment.site` in `website/blume.config.ts` once a public domain is chosen to generate canonical URLs and a sitemap.
+The product homepage is a separate Vite workspace in `site/`. Use `bun run site:dev` and `bun run site:build`. Deploy only the generated `site/dist/` and `website/dist/` folders to their respective Vercel projects. The local dashboard and its API are never part of the public sites.
 
 ## License
 

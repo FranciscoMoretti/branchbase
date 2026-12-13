@@ -122,7 +122,9 @@ try {
       .split("\n")
       .some(
         (path) =>
-          path.startsWith("package/dev/") || path.startsWith("package/website/")
+          path.startsWith("package/dev/") ||
+          path.startsWith("package/site/") ||
+          path.startsWith("package/website/")
       ),
     "Packed artifact unexpectedly includes contributor development tooling"
   );
