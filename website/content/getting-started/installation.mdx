@@ -34,6 +34,17 @@ Starting the daemon does not automatically open a browser. `dashboard` opens the
 
 The package includes `bbase` as an alias. It runs the same CLI and uses the same state; the package name remains `branchbase`.
 
+## Connect a Linux machine
+
+Keep BranchBase on your Mac. The remote machine needs an SSH server, Git for worktree discovery, tmux for terminal sessions, and optionally lsof for port detection. Interactive terminals require Bun 1.3.5 or later on the Mac.
+
+1. Verify the SSH host key and set up a key or agent for unattended login. Check that `ssh -o BatchMode=yes cloud-pc true` works with your own host alias.
+2. In **Machines → Add machine**, enter a name and SSH alias or `user@host`. Tailscale names also work. Enter one absolute remote repository path per line. Select **Save and connect**.
+3. Open a worktree **Terminal** and run `claude`, or **Attach** to an existing tmux session. **Detach** leaves the session running. Sessions started outside tmux cannot be attached.
+4. Refresh after starting a web app. Choose a detected HTTP port or enter a port under **Private previews**. SSH must allow local forwarding to the remote loopback address.
+
+Use only trusted hosts and previews. The terminal has your SSH account's privileges. The dashboard stays on your Mac. **Disconnect** closes the local terminal clients and preview tunnels. Preview addresses can change on reconnect.
+
 ## Run the development source
 
 The source checkout runs a separate development dashboard. The installed `branchbase` and `bbase` commands always target production, even when you run them from the checkout.

@@ -94,6 +94,20 @@ After upgrading or switching installations, daemon startup, status, dashboard op
 
 See [Architecture](docs/architecture.md) for module ownership and dependency rules.
 
+## Remote machines
+
+Open **Machines → Add machine** on your Mac to connect to a trusted Linux host. BranchBase 0.7 uses your system SSH client. You can use a Tailscale name, an SSH alias, or `user@hostname`. The host needs no BranchBase installation, public dashboard, or extra inbound port.
+
+1. Verify the host key in your terminal and confirm your normal SSH login works without a prompt. For example, run `ssh -o BatchMode=yes cloud-pc true` after the first login. Keep custom ports, keys, and jump hosts in `~/.ssh/config`.
+2. Install Git and tmux on the remote machine. Add lsof to detect listening ports automatically. For Debian and Ubuntu, use `sudo apt install git tmux lsof`. Interactive terminals need [Bun 1.3.5 or newer](https://bun.com/blog/bun-v1.3.5) on the Mac.
+3. Enter a machine name and SSH destination. Add the absolute path to each remote repository, one per line. **Save and connect** checks the connection before saving. Use **Refresh** after adding worktrees or starting services.
+4. Choose **Terminal** on a worktree to start or resume its tmux session. Run `claude` there. **Detach** leaves the session running. **Attach** opens an existing tmux session for the same SSH user. A process started outside tmux cannot be attached this way. Sessions survive browser disconnects while the remote tmux server stays up.
+5. Click a detected port for a web app or enter a port from 1024 to 65535 under **Private previews**. Detection finds TCP listeners and can include non-web services. SSH must permit local forwarding to the remote loopback address. Use the local preview link for applications serving HTTP on remote IPv4 loopback. Apps that hardcode another host, port, or WebSocket URL may need their development server configuration adjusted.
+
+Each preview has its own local loopback port while connected. **Disconnect** closes SSH clients and preview links for the machine. Reconnecting can allocate a different URL. After a dashboard restart, choose **Connect** to refresh the machine.
+
+Only use machines and web apps you trust. Terminal input runs as your SSH user with that user's normal shell privileges. BranchBase saves connection names, destinations, and repository paths in the current profile's `machines.json`. SSH handles credentials. Terminal output and worktree snapshots stay in memory. Remote inventory uses read-only Git inspection and does not execute repository recipes. Keep the BranchBase daemon on loopback.
+
 ## Codex integration
 
 BranchBase matches Codex tasks to worktrees using the task's exact canonical working directory. It exposes every matching non-archived top-level task; the UI may emphasize the newest one, but the backend does not discard the others.

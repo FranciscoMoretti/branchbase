@@ -1,0 +1,214 @@
+import { expect, test } from "bun:test";
+import { mkdtempSync, rmSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+import {
+  parseRemoteInspection,
+  terminalCommand,
+} from "../adapters/host/remote-ssh";
+import type { RemoteTransport, Tunnel } from "../adapters/host/remote-ssh";
+import { remoteRequest, remoteSettings } from "../project/remote-contract";
+import type {
+  RemoteSnapshot,
+  TerminalRequest,
+} from "../project/remote-contract";
+import { RemoteMachines } from "./remote-machines";
+
+const settings = {
+  host: "alex@cloud-pc",
+  name: "Cloud PC",
+  repositories: ["/code/app"],
+};
+const snapshot: RemoteSnapshot = {
+  discovery: true,
+  sessions: [{ command: "claude", id: "$0", name: "agent", path: "/code/app" }],
+  tmux: true,
+  worktrees: [
+    {
+      branch: "main",
+      path: "/code/app",
+      ports: [3000],
+      repository: "/code/app",
+    },
+  ],
+};
+const channel = "f".repeat(32);
+const fixture = () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "branchbase-machines-"));
+  const events: string[] = [];
+  const opened = (kind: string) => {
+    const { promise, resolve } = Promise.withResolvers<null>();
+    events.push(kind);
+    return {
+      close: () => {
+        events.push(`close ${kind}`);
+        resolve(null);
+      },
+      exited: promise,
+    };
+  };
+  const transport: RemoteTransport = {
+    attach: () => ({
+      ...opened("terminal"),
+      resize: (w, h) => events.push(`${w}x${h}`),
+      write: (value) => events.push(value),
+    }),
+    forward: () => Promise.resolve(opened("preview")),
+    inspect: () => Promise.resolve(snapshot),
+  };
+  const service = new RemoteMachines(dir, transport);
+  return {
+    cleanup: () => {
+      service.close();
+      rmSync(dir, { force: true, recursive: true });
+    },
+    dir,
+    events,
+    service,
+    transport,
+  };
+};
+
+test("read-only SSH inventory associates the closest worktree, handles missing tools and collapses panes", () => {
+  const raw = [
+    "branchbase-1\0",
+    "worktree /code/app\0branch refs/heads/main\0\0worktree /code/app/sub\0branch refs/heads/nested\0\0",
+    "\u0001\0",
+    "tmux\n$0|agent|/code/app|claude\n$0|agent|/code/app|bash\n\0",
+    "lsof\np8\ncnode\nn127.0.0.1:3000\np9\ncnode\nn*:4444\n\0",
+    "p8\nn/code/app/sub/web\np9\nn/code/application\n\0done\0",
+  ].join("");
+  const info = parseRemoteInspection(raw, settings.repositories);
+  expect(info.sessions).toEqual(snapshot.sessions);
+  expect(info.worktrees.map((tree) => tree.ports)).toEqual([[], [3000]]);
+  expect(parseRemoteInspection("branchbase-1\0\0\0done\0", [])).toEqual({
+    discovery: false,
+    sessions: [],
+    tmux: false,
+    worktrees: [],
+  });
+  expect(() => parseRemoteInspection("login banner", [])).toThrow(
+    "Unexpected SSH"
+  );
+});
+
+test("accepts SSH aliases, never flags, shell fragments, extra destinations or invalid ports", () => {
+  for (const host of [
+    "-V",
+    "a b",
+    "a;exit",
+    "user@-host",
+    "user@host:22",
+    "cloud\nother",
+  ]) {
+    expect(remoteSettings.safeParse({ ...settings, host }).success).toBe(false);
+  }
+  expect(remoteSettings.parse(settings)).toEqual(settings);
+  const preview = { action: "preview", id: crypto.randomUUID(), port: 3000 };
+  expect(remoteRequest.safeParse({ ...preview, host: "other" }).success).toBe(
+    false
+  );
+  for (const port of [22, -1, 65_536, "3000", 8000.5]) {
+    expect(remoteRequest.safeParse({ ...preview, port }).success).toBe(false);
+  }
+  expect(terminalCommand({ path: "/repo/it's here" })).toStartWith(
+    "cd '/repo/it'\\''s here' && exec tmux new-session -A"
+  );
+  expect(terminalCommand({ session: "$13" })).toBe(
+    "exec tmux attach-session -t '$13'"
+  );
+});
+
+test("saves only verified settings, scopes channels to observed targets and closes only local clients", async () => {
+  const { dir, events, service, cleanup } = fixture();
+  try {
+    const {
+      machines: [machine],
+    } = await service.execute({ action: "save", settings });
+    const { id } = machine;
+    const file = path.join(dir, "machines.json");
+    expect(JSON.parse(readFileSync(file, "utf-8"))).toEqual([
+      { ...settings, id },
+    ]);
+    const second = new RemoteMachines(dir);
+    const stored = await second.execute({ action: "list" });
+    expect(stored.machines[0].snapshot).toBeUndefined();
+    second.close();
+    const preview = { action: "preview", id, port: 3000 } as const;
+    const first = await service.execute(preview);
+    expect(first.url).toStartWith("http://127.0.0.1:");
+    const reused = await service.execute(preview);
+    expect(reused.url).toBe(first.url);
+    const request: TerminalRequest = {
+      action: "attach",
+      channel,
+      cols: 100,
+      id,
+      rows: 30,
+      target: { session: "$0" },
+    };
+    for (const target of [{ session: "$99" }, { path: "/elsewhere" }]) {
+      expect(() => service.attach({ ...request, target }, () => {})).toThrow(
+        "unavailable"
+      );
+    }
+    service.attach(request, () => {});
+    await service.execute({ action: "input", channel, data: "pwd" });
+    await service.execute({ action: "resize", channel, cols: 90, rows: 24 });
+    await service.execute({ action: "heartbeat", channel });
+    await service.execute({ action: "disconnect", id });
+    expect(events).toEqual([
+      "preview",
+      "terminal",
+      "pwd",
+      "90x24",
+      "close terminal",
+      "close preview",
+    ]);
+    await expect(
+      service.execute({ action: "input", channel, data: "pwd" })
+    ).rejects.toThrow("detached");
+    await expect(service.execute(preview)).rejects.toThrow("Connect before");
+    const removed = await service.execute({ action: "remove", id });
+    expect(removed.machines).toHaveLength(0);
+  } finally {
+    cleanup();
+  }
+});
+
+test("failed verification never overwrites a saved destination and late previews close on disconnect", async () => {
+  const { transport, service, events, cleanup } = fixture();
+  try {
+    const {
+      machines: [{ id }],
+    } = await service.execute({ action: "save", settings });
+    transport.inspect = () => Promise.reject(new Error("verification failed"));
+    await expect(
+      service.execute({
+        action: "save",
+        id,
+        settings: { ...settings, host: "other" },
+      })
+    ).rejects.toThrow("verification failed");
+    const saved = await service.execute({ action: "list" });
+    expect(saved.machines[0].host).toBe(settings.host);
+    const started = Promise.withResolvers<null>();
+    const pending = Promise.withResolvers<Tunnel>();
+    transport.forward = () => {
+      started.resolve(null);
+      return pending.promise;
+    };
+    const opening = service.execute({ action: "preview", id, port: 3000 });
+    await started.promise;
+    await service.execute({ action: "disconnect", id });
+    pending.resolve({
+      close: () => events.push("closed"),
+      exited: Promise.resolve(),
+    });
+    await expect(opening).rejects.toThrow("disconnected");
+    expect(events).toEqual(["closed"]);
+  } finally {
+    cleanup();
+  }
+});

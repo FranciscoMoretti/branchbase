@@ -1,0 +1,280 @@
+import { randomUUID } from "node:crypto";
+import path from "node:path";
+
+import { sshTransport } from "../adapters/host/remote-ssh";
+import type {
+  RemoteTerminal,
+  RemoteTransport,
+  Tunnel,
+} from "../adapters/host/remote-ssh";
+import { readJsonFile, writeJsonFile } from "../adapters/persistence/json-file";
+import { reserveBackingPort } from "../app-group/readiness";
+import { remoteMachine } from "../project/remote-contract";
+import type {
+  RemoteMachine,
+  RemoteRequest,
+  RemoteResult,
+  RemoteSnapshot,
+  TerminalRequest,
+} from "../project/remote-contract";
+
+const onExit = async (channel: Tunnel, cleanup: () => void) => {
+  try {
+    await channel.exited;
+  } catch {
+    // Failed connections release the same resources as normal exits.
+  } finally {
+    cleanup();
+  }
+};
+interface LiveMachine {
+  snapshot: RemoteSnapshot;
+  previews: Map<number, Tunnel & { url: string }>;
+  opening: Set<number>;
+}
+export class RemoteMachines {
+  private readonly file: string;
+  private readonly transport: RemoteTransport;
+  private readonly connections = new Map<string, LiveMachine>();
+  private readonly channels = new Map<
+    string,
+    {
+      id: string;
+      terminal: RemoteTerminal;
+      lease: ReturnType<typeof setTimeout>;
+    }
+  >();
+  private readonly pending = new Map<string, symbol>();
+  private closed = false;
+  constructor(directory: string, transport: RemoteTransport = sshTransport) {
+    this.file = path.join(directory, "machines.json");
+    this.transport = transport;
+  }
+  private saved(): RemoteMachine[] {
+    return remoteMachine.array().parse(readJsonFile(this.file) ?? []);
+  }
+  private machine(id: string) {
+    const machine = this.saved().find((item) => item.id === id);
+    if (!machine) {
+      throw new Error("Unknown machine");
+    }
+    return machine;
+  }
+  private result(selected?: string, url?: string): RemoteResult {
+    return {
+      machines: this.saved().map((machine) => {
+        const live = this.connections.get(machine.id);
+        return {
+          ...machine,
+          previews: Array.from(live?.previews ?? [], ([port, tunnel]) => ({
+            port,
+            url: tunnel.url,
+          })),
+          snapshot: live?.snapshot,
+        };
+      }),
+      selected,
+      url,
+    };
+  }
+  private disconnect(id: string) {
+    this.pending.delete(id);
+    for (const [channel, item] of this.channels) {
+      if (item.id === id) {
+        this.channels.delete(channel);
+        clearTimeout(item.lease);
+        item.terminal.close();
+      }
+    }
+    const live = this.connections.get(id);
+    this.connections.delete(id);
+    for (const tunnel of live?.previews.values() ?? []) {
+      tunnel.close();
+    }
+  }
+  close() {
+    this.closed = true;
+    this.pending.clear();
+    for (const id of this.connections.keys()) {
+      this.disconnect(id);
+    }
+  }
+  private async connect(machine: RemoteMachine, save: boolean) {
+    const { id } = machine;
+    if (this.pending.has(id)) {
+      throw new Error("Connection already in progress");
+    }
+    const attempt = Symbol(id);
+    this.pending.set(id, attempt);
+    try {
+      const snapshot = await this.transport.inspect(machine);
+      if (this.closed || this.pending.get(id) !== attempt) {
+        throw new Error("Connection cancelled");
+      }
+      if (save) {
+        const machines = this.saved().filter((item) => item.id !== id);
+        if (machines.some((item) => item.host === machine.host)) {
+          throw new Error("This SSH host has already been added.");
+        }
+        writeJsonFile(this.file, [...machines, machine]);
+        this.disconnect(id);
+      }
+      const current = this.connections.get(id);
+      if (current) {
+        current.snapshot = snapshot;
+      } else {
+        this.connections.set(id, {
+          opening: new Set(),
+          previews: new Map(),
+          snapshot,
+        });
+      }
+      return this.result(id);
+    } finally {
+      if (this.pending.get(id) === attempt) {
+        this.pending.delete(id);
+      }
+    }
+  }
+  private async preview(machine: RemoteMachine, port: number) {
+    const { id, host } = machine;
+    const live = this.connections.get(id);
+    if (!live) {
+      throw new Error("Connect before opening a preview");
+    }
+    const previous = live.previews.get(port);
+    if (previous) {
+      return this.result(id, previous.url);
+    }
+    if (live.opening.has(port)) {
+      throw new Error("This preview is already opening");
+    }
+    if (live.previews.size + live.opening.size >= 16) {
+      throw new Error("Close another preview first");
+    }
+    live.opening.add(port);
+    try {
+      const reservation = await reserveBackingPort(new Set());
+      const local = reservation.port;
+      await reservation.release();
+      const tunnel = await this.transport.forward(host, port, local);
+      if (this.connections.get(id) !== live) {
+        tunnel.close();
+        throw new Error("Machine disconnected");
+      }
+      const url = `http://127.0.0.1:${local}/`;
+      const active = { ...tunnel, url };
+      live.previews.set(port, active);
+      const forget = () => {
+        if (live.previews.get(port) === active) {
+          live.previews.delete(port);
+        }
+      };
+      void onExit(tunnel, forget);
+      return this.result(id, url);
+    } finally {
+      live.opening.delete(port);
+    }
+  }
+  attach(request: TerminalRequest, output: (data: Uint8Array) => void) {
+    const { id, target, channel } = request;
+    const snapshot = this.connections.get(id)?.snapshot;
+    if (!snapshot?.tmux) {
+      throw new Error("Connect to a machine with tmux installed.");
+    }
+    if (this.channels.has(channel) || this.channels.size >= 16) {
+      throw new Error("Cannot open another terminal");
+    }
+    const allowed =
+      "session" in target
+        ? snapshot.sessions.some((s) => s.id === target.session)
+        : snapshot.worktrees.some((w) => w.path === target.path);
+    if (!allowed) {
+      throw new Error("Session or worktree unavailable. Refresh the machine.");
+    }
+    const terminal = this.transport.attach(
+      this.machine(id).host,
+      request,
+      output
+    );
+    // A lost browser connection may leave a quiet response stream open.
+    const lease = setTimeout(() => terminal.close(), 180_000);
+    lease.unref();
+    this.channels.set(channel, { id, lease, terminal });
+    const forget = () => {
+      clearTimeout(lease);
+      if (this.channels.get(channel)?.terminal === terminal) {
+        this.channels.delete(channel);
+      }
+    };
+    void onExit(terminal, forget);
+    return terminal;
+  }
+  async execute(
+    request: Exclude<RemoteRequest, TerminalRequest>
+  ): Promise<RemoteResult> {
+    if (this.closed) {
+      throw new Error("Dashboard closed");
+    }
+    if ("channel" in request) {
+      const entry = this.channels.get(request.channel);
+      if (!entry) {
+        throw new Error("Terminal detached");
+      }
+      entry.lease.refresh();
+      if (request.action === "input") {
+        entry.terminal.write(request.data);
+      } else if (request.action === "resize") {
+        entry.terminal.resize(request.cols, request.rows);
+      } else if (request.action === "detach") {
+        clearTimeout(entry.lease);
+        this.channels.delete(request.channel);
+        entry.terminal.close();
+      }
+      return { machines: [] };
+    }
+    if (request.action === "list") {
+      return this.result();
+    }
+    if (request.action === "save") {
+      if (request.id) {
+        this.machine(request.id);
+      }
+      return await this.connect(
+        { ...request.settings, id: request.id ?? randomUUID() },
+        true
+      );
+    }
+    const machine = this.machine(request.id);
+    const { id } = machine;
+    switch (request.action) {
+      case "connect": {
+        return this.connect(machine, false);
+      }
+      case "preview": {
+        return this.preview(machine, request.port);
+      }
+      case "stop-preview": {
+        const previews = this.connections.get(id)?.previews;
+        previews?.get(request.port)?.close();
+        previews?.delete(request.port);
+        return this.result(id);
+      }
+      case "remove": {
+        writeJsonFile(
+          this.file,
+          this.saved().filter((item) => item.id !== id)
+        );
+        this.disconnect(id);
+        return this.result();
+      }
+      case "disconnect": {
+        this.disconnect(id);
+        return this.result(id);
+      }
+      default: {
+        throw new Error("Unknown machine action");
+      }
+    }
+  }
+}

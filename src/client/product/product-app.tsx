@@ -36,6 +36,8 @@ import { ProjectsPage } from "./projects-page";
 import { initialLocation, rememberLocation } from "./saved-location";
 import { BranchBaseSettings } from "./settings-page";
 
+const MachinesPage = lazy(() => import("./machines-page"));
+
 const RunningPage = lazy(async () => {
   const module = await import("./running-page");
   return { default: module.RunningPage };
@@ -77,6 +79,9 @@ const pageContent = ({
   observation: Observation | undefined;
   project: ProjectOverview | undefined;
 }): ReactNode => {
+  if (location.view === "machines") {
+    return <MachinesPage />;
+  }
   if (location.view === "machine") {
     return <BranchBaseSettings />;
   }

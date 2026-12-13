@@ -10,6 +10,7 @@ test("legacy links, encoded identifiers and supported tabs roundtrip", () => {
     "?repo=/project&view=logs",
     "?view=activity",
     "?view=running",
+    "?view=machines",
     "?view=machine",
     "?",
   ];
@@ -38,7 +39,7 @@ test("malformed and incompatible URL state is normalized at the boundary", () =>
     { group: "", repo: "", view: "workspace", worktree: "" }
   );
   expect(parseLocation("?repo=/project&group=web").group).toBe("");
-  for (const view of ["running", "machine"]) {
+  for (const view of ["running", "machine", "machines"]) {
     expect(
       parseLocation(`?view=${view}&repo=/project&worktree=main&group=web`)
     ).toMatchObject({ group: "", repo: "", view, worktree: "" });
