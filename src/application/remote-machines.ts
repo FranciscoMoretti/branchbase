@@ -300,9 +300,13 @@ export class RemoteMachines {
         return this.preview(machine, request.port);
       }
       case "stop-preview": {
-        const previews = this.connections.get(id)?.previews;
-        await previews?.get(request.port)?.close();
-        previews?.delete(request.port);
+        const live = this.connections.get(id);
+        if (live) {
+          const preview =
+            live.previews.get(request.port) ?? live.opening.get(request.port);
+          await preview?.close();
+          live.previews.delete(request.port);
+        }
         return this.result(id);
       }
       case "remove": {

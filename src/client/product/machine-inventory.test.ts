@@ -35,7 +35,9 @@ test("identical paths are separate per machine and searches match across columns
   const all = machineInventory([project], [remote], "main");
   expect(all).toHaveLength(2);
   expect(all[0].id).not.toBe(all[1].id);
-  expect(all[0].local).toContain("worktree=abc");
+  expect(
+    new URL(all[0].local ?? "", "http://localhost").searchParams.get("worktree")
+  ).toBe("abc");
   expect(all[1].local).toBeUndefined();
   expect(machineInventory([project], [remote], "site LAB 3210")).toEqual([
     all[1],

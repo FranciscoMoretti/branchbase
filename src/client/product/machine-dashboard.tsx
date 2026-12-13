@@ -138,7 +138,17 @@ export const MachineDashboard = (props: Props) => {
     getRowId: (tree) => tree.id,
     getSortedRowModel: getSortedRowModel(),
   });
-  const offline = machines.filter((m) => !m.snapshot);
+  const terms = search.toLowerCase().trim().split(/\s+/u);
+  const offline = machines.filter(
+    (m) =>
+      !m.snapshot &&
+      terms.every((term) =>
+        [m.name, m.host, ...m.repositories]
+          .join(" ")
+          .toLowerCase()
+          .includes(term)
+      )
+  );
   return (
     <div className="mt-5 grid min-w-0 gap-5">
       <div className="flex flex-wrap items-center gap-2">
@@ -158,7 +168,12 @@ export const MachineDashboard = (props: Props) => {
           This Mac
         </Button>
         {machines.map((m) => (
-          <Button key={m.id} variant="ghost" onClick={() => choose(m.id)}>
+          <Button
+            key={m.id}
+            disabled={busy}
+            variant="ghost"
+            onClick={() => choose(m.id)}
+          >
             <ServerIcon />
             {m.name}
             <span className="text-muted-foreground text-xs">
@@ -171,13 +186,14 @@ export const MachineDashboard = (props: Props) => {
         <div className="divide-y rounded-lg border px-4">
           {offline.map((m) => (
             <div className="flex items-center gap-2 py-2 text-sm" key={m.id}>
-              <button
-                type="button"
+              <Button
+                disabled={busy}
+                variant="link"
                 onClick={() => choose(m.id)}
                 className="truncate font-medium hover:underline"
               >
                 {m.name}
-              </button>
+              </Button>
               <span className="text-muted-foreground text-xs">
                 Disconnected
               </span>
@@ -245,13 +261,15 @@ export const MachineDashboard = (props: Props) => {
                 </TableCell>
                 <TableCell className="pl-4">
                   {tree.remote ? (
-                    <button
-                      type="button"
-                      className="hover:underline"
+                    <Button
+                      variant="link"
+                      className="px-0"
+                      disabled={busy}
+
                       onClick={() => choose(tree.remote?.id ?? "")}
                     >
                       {tree.machine}
-                    </button>
+                    </Button>
                   ) : (
                     tree.machine
                   )}

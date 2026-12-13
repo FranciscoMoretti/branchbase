@@ -5,7 +5,12 @@ copy.addEventListener("click", async () => {
     await navigator.clipboard.writeText(copy.querySelector("code").textContent);
     notice.textContent = "Install command copied.";
   } catch {
-    notice.textContent = "Select the command to copy it.";
+    const range = document.createRange();
+    range.selectNodeContents(copy.querySelector("code"));
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    notice.textContent = "Press ⌘C to copy the selected command.";
   }
 });
 const rows = document.querySelectorAll(".rows button");
