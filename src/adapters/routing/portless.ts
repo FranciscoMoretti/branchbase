@@ -17,6 +17,7 @@ import {
 import { startProxyProcess } from "./proxy-process";
 
 export interface LocalRoute {
+  ownerPid?: number;
   hostname: string;
   port: number;
 }
@@ -106,14 +107,20 @@ export class PortlessRoutingEngine implements LocalRoutingEngine {
   activate(route: LocalRoute): Promise<void> {
     return serialize(this.stateDirectory, async () => {
       await this.ensureProxy();
-      const current = this.route(route.hostname);
-      if (current && current.port !== route.port) {
+      let current = this.route(route.hostname);
+      if (current?.pid && !processIsLive(current.pid)) {
+        current = null;
+      }
+      if (
+        current &&
+        (current.port !== route.port || current.pid !== (route.ownerPid ?? 0))
+      ) {
         throw new Error(
           `${route.hostname} is already routed to backing port ${current.port}`
         );
       }
       if (!current) {
-        this.store.addRoute(route.hostname, route.port, 0);
+        this.store.addRoute(route.hostname, route.port, route.ownerPid ?? 0);
       }
       await pollUntil(
         () =>
@@ -140,7 +147,10 @@ export class PortlessRoutingEngine implements LocalRoutingEngine {
       if (!current) {
         return;
       }
-      if (current.port !== route.port) {
+      if (
+        current.port !== route.port ||
+        current.pid !== (route.ownerPid ?? 0)
+      ) {
         throw new Error(
           `Refusing to remove ${route.hostname}; it points to backing port ${current.port}`
         );

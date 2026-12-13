@@ -3,18 +3,10 @@ import type {
   RemoteResult,
   TerminalRequest,
 } from "../../project/remote-contract";
-import { request, responseJson, token } from "../api";
+import { authenticatedPost, responseJson } from "../api";
 
 export const remoteCall = async (body: RemoteRequest, signal?: AbortSignal) => {
-  const response = await request("/api/remote", {
-    body: JSON.stringify(body),
-    headers: {
-      "content-type": "application/json",
-      "x-branchbase-token": await token(),
-    },
-    method: "POST",
-    signal,
-  });
+  const response = await authenticatedPost("/api/remote", body, signal);
   if (!response.ok) {
     await responseJson(response);
   }

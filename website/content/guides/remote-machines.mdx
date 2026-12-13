@@ -5,15 +5,9 @@ search:
   keywords: [Claude Code, tmux, SSH, port forwarding, Tailscale]
 sidebar:
   label: Remote machines
-  badge: Preview
 ---
 
-<Callout type="note" title="BranchBase 0.7 preview">
-  Use the [development
-  dashboard](/getting-started/installation#run-the-development-source) for
-  Machines. BranchBase runs on your Mac. Your Linux machine only needs SSH and
-  the tools below.
-</Callout>
+Use [BranchBase 0.7 or newer](/getting-started/installation) on your Mac. The Linux machine needs SSH and the tools below. You can leave the dashboard on your Mac.
 
 ## Prepare the Linux machine
 
@@ -52,6 +46,6 @@ BranchBase forwards a local browser address to the remote app over SSH. For exam
 
 - **The page won't load.** Check that the app responds on the host’s `127.0.0.1` and the SSH server permits local forwarding.
 - **The page loads but live reload fails.** Check whether the dev server hardcodes a host, port, or WebSocket URL.
-- **A saved link stopped working.** Open the preview again. Its local address can change after reconnecting.
+- **A saved link stopped working.** Reconnect and reopen the same port. The Portless URL stays the same for that saved machine unless you rename it or switch dashboard profiles. BranchBase retries dropped tunnels while connected.
 
 Only open previews of apps you trust. **Disconnect** closes this machine’s local terminal connections and preview tunnels. Remote tmux sessions keep running.

@@ -212,3 +212,59 @@ test("failed verification never overwrites a saved destination and late previews
     cleanup();
   }
 });
+
+test("retries a bind collision and restores the same named route after interrupted SSH", async () => {
+  const { transport, dir, cleanup } = fixture();
+  const routes = new Map<string, number>();
+  const service = new RemoteMachines(dir, transport, {
+    activate: ({ hostname, port }) => {
+      routes.set(hostname, port);
+      return Promise.resolve();
+    },
+    deactivate: ({ hostname }) => {
+      routes.delete(hostname);
+      return Promise.resolve();
+    },
+    observe: () => "active",
+    url: (hostname) => `http://${hostname}:1355`,
+  });
+  let attempt = 0;
+  const interrupted = Promise.withResolvers<null>();
+  const restored = Promise.withResolvers<null>();
+  transport.forward = () => {
+    attempt += 1;
+    if (attempt === 1) {
+      return Promise.reject(new Error("Address already in use"));
+    }
+    const exit = attempt === 2 ? interrupted : restored;
+    return Promise.resolve({
+      close: () => exit.resolve(null),
+      exited: exit.promise,
+    });
+  };
+  try {
+    const {
+      machines: [{ id }],
+    } = await service.execute({ action: "save", settings });
+    const action = { action: "preview", id, port: 3000 } as const;
+    const opened = await service.execute(action);
+    expect(opened.url).toBe(
+      `http://cloud-pc-3000-${id.slice(0, 8)}.preview.localhost:1355`
+    );
+    expect(attempt).toBe(2);
+    interrupted.resolve(null);
+    await Bun.sleep(10);
+    expect(routes.size).toBe(0);
+    await Bun.sleep(1150);
+    expect(attempt).toBe(3);
+    expect(routes.size).toBe(1);
+    const reopened = await service.execute(action);
+    expect(reopened.url).toBe(opened.url);
+    await service.execute({ action: "disconnect", id });
+    await Bun.sleep(10);
+    expect(routes.size).toBe(0);
+  } finally {
+    service.close();
+    cleanup();
+  }
+});

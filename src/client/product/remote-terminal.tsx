@@ -132,8 +132,9 @@ const RemoteTerminal = ({
           resize();
         }
         term.onData((data) => {
-          for (let i = 0; i < data.length; i += 4096) {
-            send({ action: "input", data: data.slice(i, i + 4096) });
+          const chars = [...data];
+          for (let i = 0; i < chars.length; i += 4096) {
+            send({ action: "input", data: chars.slice(i, i + 4096).join("") });
           }
         });
         while (!signal.aborted) {

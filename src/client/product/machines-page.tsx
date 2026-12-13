@@ -211,12 +211,14 @@ const subtle = "text-muted-foreground truncate text-xs";
 const section = "mb-2 text-sm font-medium";
 const panel = "rounded-lg border px-4";
 const Sessions = ({
+  busy,
   snapshot,
   selected,
   onAttach,
 }: {
   snapshot: NonNullable<RemoteView["snapshot"]>;
   selected: RemoteView;
+  busy: boolean;
   onAttach: (value: ConsoleTarget) => void;
 }) => {
   if (!snapshot.tmux) {
@@ -252,6 +254,7 @@ const Sessions = ({
             </div>
           </div>
           <Button
+            disabled={busy}
             variant="outline"
             onClick={() =>
               onAttach({
@@ -317,6 +320,7 @@ const ConnectedMachine = ({
               ))}
               {snapshot.tmux && (
                 <Button
+                  disabled={busy}
                   variant="outline"
                   onClick={() =>
                     setCurrent({
@@ -338,7 +342,12 @@ const ConnectedMachine = ({
     </section>
     <section>
       <h2 className={section}>Terminal sessions</h2>
-      <Sessions snapshot={snapshot} selected={selected} onAttach={setCurrent} />
+      <Sessions
+        busy={busy}
+        snapshot={snapshot}
+        selected={selected}
+        onAttach={setCurrent}
+      />
     </section>
     <section>
       <h2 className={section}>Private previews</h2>
@@ -356,7 +365,9 @@ const ConnectedMachine = ({
       />
       {selected.previews.map((item) => (
         <div key={item.port} className={row}>
-          <span>Port {item.port}</span>
+          <span>
+            {item.reconnecting ? "Reconnecting…" : `Port ${item.port}`}
+          </span>
           <a
             href={item.url}
             target="_blank"
@@ -444,6 +455,10 @@ const useMachines = () => {
     startForm,
   };
 };
+const connectionText = (machine: RemoteView) =>
+  machine.reconnecting
+    ? `${machine.host} · Reconnecting · Showing last known state`
+    : machine.host;
 const MachinesPage = () => {
   const {
     action,
@@ -532,7 +547,7 @@ const MachinesPage = () => {
               <h2 className="truncate text-base font-semibold">
                 {selected.name}
               </h2>
-              <div className={subtle}>{selected.host}</div>
+              <div className={subtle}>{connectionText(selected)}</div>
             </div>
             {snapshot && (
               <Button

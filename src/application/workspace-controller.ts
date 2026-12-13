@@ -334,7 +334,11 @@ export class WorkspaceController {
     this.processes = runtime.processes ?? new ProcessSupervisor();
     this.routing = runtime.routing ?? new PortlessRoutingEngine();
     this.state = runtime.state ?? new FileBranchBaseStateStore();
-    this.remotes = new RemoteMachines(pathModule.dirname(this.state.path));
+    this.remotes = new RemoteMachines(
+      pathModule.dirname(this.state.path),
+      undefined,
+      this.routing
+    );
     this.product = new ProductStore(pathModule.dirname(this.state.path));
     this.discovery = new ProjectDiscovery(
       this.product,

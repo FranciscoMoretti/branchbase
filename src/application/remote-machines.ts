@@ -8,7 +8,7 @@ import type {
   Tunnel,
 } from "../adapters/host/remote-ssh";
 import { readJsonFile, writeJsonFile } from "../adapters/persistence/json-file";
-import { reserveBackingPort } from "../app-group/readiness";
+import type { LocalRoutingEngine } from "../adapters/routing/portless";
 import { remoteMachine } from "../project/remote-contract";
 import type {
   RemoteMachine,
@@ -17,6 +17,7 @@ import type {
   RemoteSnapshot,
   TerminalRequest,
 } from "../project/remote-contract";
+import { RemotePreview } from "./remote-preview";
 
 const onExit = async (channel: Tunnel, cleanup: () => void) => {
   try {
@@ -29,7 +30,9 @@ const onExit = async (channel: Tunnel, cleanup: () => void) => {
 };
 interface LiveMachine {
   snapshot: RemoteSnapshot;
-  previews: Map<number, Tunnel & { url: string }>;
+  previews: Map<number, RemotePreview>;
+  retrying?: boolean;
+  timer?: ReturnType<typeof setTimeout>;
   opening: Set<number>;
 }
 export class RemoteMachines {
@@ -46,7 +49,13 @@ export class RemoteMachines {
   >();
   private readonly pending = new Map<string, symbol>();
   private closed = false;
-  constructor(directory: string, transport: RemoteTransport = sshTransport) {
+  private readonly routing?: LocalRoutingEngine;
+  constructor(
+    directory: string,
+    transport: RemoteTransport = sshTransport,
+    routing?: LocalRoutingEngine
+  ) {
+    this.routing = routing;
     this.file = path.join(directory, "machines.json");
     this.transport = transport;
   }
@@ -68,8 +77,10 @@ export class RemoteMachines {
           ...machine,
           previews: Array.from(live?.previews ?? [], ([port, tunnel]) => ({
             port,
+            reconnecting: tunnel.reconnecting,
             url: tunnel.url,
           })),
+          reconnecting: live?.retrying,
           snapshot: live?.snapshot,
         };
       }),
@@ -88,6 +99,7 @@ export class RemoteMachines {
     }
     const live = this.connections.get(id);
     this.connections.delete(id);
+    clearTimeout(live?.timer);
     for (const tunnel of live?.previews.values() ?? []) {
       tunnel.close();
     }
@@ -98,6 +110,30 @@ export class RemoteMachines {
     for (const id of this.connections.keys()) {
       this.disconnect(id);
     }
+  }
+  private refresh(machine: RemoteMachine, live: LiveMachine, failures = 0) {
+    if (this.connections.get(machine.id) !== live) {
+      return;
+    }
+    clearTimeout(live.timer);
+    live.retrying = failures > 0;
+    live.timer = setTimeout(
+      async () => {
+        if (this.pending.has(machine.id)) {
+          this.refresh(machine, live, failures);
+          return;
+        }
+        try {
+          await this.connect(machine, false);
+        } catch {
+          this.refresh(machine, live, failures + 1);
+        }
+      },
+      failures
+        ? Math.min(60_000, 2000 * 2 ** Math.min(5, failures - 1))
+        : 12_000
+    );
+    live.timer.unref();
   }
   private async connect(machine: RemoteMachine, save: boolean) {
     const { id } = machine;
@@ -129,6 +165,10 @@ export class RemoteMachines {
           snapshot,
         });
       }
+      const connected = this.connections.get(id);
+      if (connected) {
+        this.refresh(machine, connected);
+      }
       return this.result(id);
     } finally {
       if (this.pending.get(id) === attempt) {
@@ -137,7 +177,7 @@ export class RemoteMachines {
     }
   }
   private async preview(machine: RemoteMachine, port: number) {
-    const { id, host } = machine;
+    const { id } = machine;
     const live = this.connections.get(id);
     if (!live) {
       throw new Error("Connect before opening a preview");
@@ -154,24 +194,26 @@ export class RemoteMachines {
     }
     live.opening.add(port);
     try {
-      const reservation = await reserveBackingPort(new Set());
-      const local = reservation.port;
-      await reservation.release();
-      const tunnel = await this.transport.forward(host, port, local);
+      const preview = new RemotePreview(
+        machine,
+        port,
+        this.transport,
+        this.routing
+      );
+      try {
+        await preview.open();
+      } catch (error) {
+        if (this.connections.get(id) !== live) {
+          throw new Error("Machine disconnected", { cause: error });
+        }
+        throw error;
+      }
       if (this.connections.get(id) !== live) {
-        tunnel.close();
+        preview.close();
         throw new Error("Machine disconnected");
       }
-      const url = `http://127.0.0.1:${local}/`;
-      const active = { ...tunnel, url };
-      live.previews.set(port, active);
-      const forget = () => {
-        if (live.previews.get(port) === active) {
-          live.previews.delete(port);
-        }
-      };
-      void onExit(tunnel, forget);
-      return this.result(id, url);
+      live.previews.set(port, preview);
+      return this.result(id, preview.url);
     } finally {
       live.opening.delete(port);
     }
