@@ -100,6 +100,7 @@ export const parseClaudeAgents = (output: string): ClaudeSession[] => {
   }
   return sessions;
 };
+// The shell's printf interprets the runtime backslash and zero as a NUL.
 const inspectRemote = `${remoteClaude}; cd "$HOME" || exit 1; "$bin" agents --json </dev/null || exit 1; printf '\\0'; tmux list-panes -a -F '#{pane_pid} #{pane_id}' 2>/dev/null || :; printf '\\0'; ps -e -o pid=,ppid= 2>/dev/null || :`;
 const executable = (file: string) => {
   try {

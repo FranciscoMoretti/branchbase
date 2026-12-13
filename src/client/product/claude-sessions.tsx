@@ -191,17 +191,19 @@ const Listing = ({ machines, busy, terminal }: Props) => {
             : "No matching sessions found."}
         </output>
       )}
-      {states.map(
-        (q, i) =>
-          q.error && (
-            <p
-              key={hosts[i]?.id ?? "local"}
-              className="text-muted-foreground text-xs"
-            >
-              {hosts[i]?.name ?? "This Mac"} · {q.error.message}
-            </p>
-          )
-      )}
+      <div aria-live="polite" className="empty:hidden">
+        {states.map(
+          (q, i) =>
+            q.error && (
+              <p
+                key={hosts[i]?.id ?? "local"}
+                className="text-muted-foreground text-xs"
+              >
+                {hosts[i]?.name ?? "This Mac"} · {q.error.message}
+              </p>
+            )
+        )}
+      </div>
     </div>
   );
 };

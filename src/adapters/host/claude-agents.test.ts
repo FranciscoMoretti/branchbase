@@ -65,9 +65,9 @@ test("native background state takes precedence over idle and untrusted status de
 
 test("the login shell passes quoted scripts intact to sh", () => {
   const script = remoteShell(
-    "for name in 'one two' 'three'; do printf '%s\\n' \"$name\"; done"
+    "for name in 'one two' 'three'; do printf '%s\\0' \"$name\"; done"
   );
   const result = Bun.spawnSync(["/bin/sh", "-c", script]);
   expect(result.exitCode).toBe(0);
-  expect(result.stdout.toString()).toBe("one two\nthree\n");
+  expect(result.stdout.toString()).toBe("one two\0three\0");
 });

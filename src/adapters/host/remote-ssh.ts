@@ -235,6 +235,8 @@ export const terminalCommand = (target: TerminalRequest["target"]) => {
     );
   }
   if ("pane" in target) {
+    // A %pane target also selects its window and pane on attach, even
+    // if the session currently has another window active (tmux 3.3a).
     return `exec tmux attach-session -t ${quote(target.pane)}`;
   }
   if ("session" in target) {
