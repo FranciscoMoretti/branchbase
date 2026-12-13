@@ -1,6 +1,6 @@
 {
   "name": "branchbase",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "A local control plane for running apps across Git worktrees.",
   "keywords": [
     "branchbase",
@@ -41,7 +41,7 @@
   },
   "scripts": {
     "build": "vite build",
-    "daemon:start": "bun run build && NODE_ENV=production bun scripts/daemon.ts start",
+    "daemon:start": "bun scripts/daemon.ts start",
     "daemon:status": "bun scripts/daemon.ts status",
     "daemon:stop": "bun scripts/daemon.ts stop",
     "dev": "bun dev/server.ts",

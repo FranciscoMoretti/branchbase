@@ -35,25 +35,25 @@ repository
 
 Codex is optional, and the integration does not require an OpenAI API key.
 
-### Run the current integration from `main`
+### Run from a source checkout
 
-The Codex integration is currently available from `main`:
+Source commands always target this checkout's development session. Use the installed `branchbase` or `bbase` CLI for production, even inside the checkout.
 
 ```sh
 git clone https://github.com/FranciscoMoretti/BranchBase.git
 cd BranchBase
 bun install --frozen-lockfile
-bun run build
-bun scripts/daemon.ts start --repo /path/to/your/repository
+bun run dev
 ```
 
-Open <http://127.0.0.1:3999>. BranchBase will inspect the repository's worktrees and ask you to review any repository commands before trusting them.
+Open the printed URL. The **Dev** badge and browser tab identify the development dashboard. BranchBase asks you to review repository commands before trusting them.
 
-Use these commands to manage the source-run daemon:
+For background development, use `bun run daemon:start` instead of `bun run dev`. Both modes share one session per checkout. Manage either mode from this checkout with these commands.
 
 ```sh
-bun scripts/daemon.ts status
-bun scripts/daemon.ts stop
+bun run daemon:status
+bun scripts/daemon.ts dashboard --repo /path/to/your/repository
+bun run daemon:stop
 ```
 
 ### Package installation
@@ -65,7 +65,7 @@ bun add --global branchbase
 branchbase start --repo /path/to/your/repository
 ```
 
-BranchBase 0.5.1 also installs `bbase` as a shorter CLI alias. Both commands use the same daemon, configuration, and state:
+The package also installs `bbase` as a shorter CLI alias. Both commands use the same daemon, configuration, and state:
 
 ```sh
 bbase start --repo /path/to/your/repository
@@ -240,13 +240,11 @@ bun run test:integration
 bun run build
 ```
 
-`bun run dev` uses an isolated development session for the current BranchBase checkout. It chooses collision-free dashboard and Portless ports, prints the dashboard URL, and keeps its state, trust decisions, managed-process records, logs, routes, and Codex hook capability separate from the production daemon under `~/.branchbase/development/`. An installed or source-run daemon may remain running while BranchBase is developed.
+The installed daemon uses `~/.branchbase/`. Each source checkout uses `~/.branchbase/development/<checkout-id>/`, keyed by its canonical path. The two can run together. They keep separate repository catalogs, state, command approvals, PID files, managed-process records, logs, routes, and Codex hook capabilities. Stopping development releases its session and stops its own Portless proxy. Codex task discovery can still see the same tasks.
 
-Only one development server may own a checkout's session at a time. Different BranchBase checkouts receive different sessions and can run concurrently. Before development starts an app group, it checks the production BranchBase state and refuses to run the repository Start command if production still has a verified process or listener for the same worktree. This guard is read-only and only affects BranchBase development.
+The checkout chooses available ports. To pin them, set `BRANCHBASE_PORT` and `BRANCHBASE_PORTLESS_PORT`. The default production ports 3999 and 1355 are reserved. On macOS, optional loopback entries in `/etc/hosts` and a local Portless proxy can provide `http://dev.branchbase.local/` and `http://branchbase.local/`. The CLI checks the destination PID before advertising an alias and otherwise prints the direct URL. BranchBase does not install those aliases.
 
-Stopping the foreground development server releases its ownership lease and stops only its own Portless proxy. Codex task discovery remains available, but the isolated development hook capability does not replace a running production daemon's capability.
-
-`BRANCHBASE_PORT` and `BRANCHBASE_PORTLESS_PORT` may be used when a fixed development port is required. They are not needed for normal development.
+Development checks for verified production runs before starting or restarting an app group, running a custom Stop command, setting up a worktree, or removing it. Both environments still operate on real files and services. Use separate worktrees and separate database, container, and external service configurations when testing changes that could affect production.
 
 Git, configuration, port inspection, process ownership, and command rules stay behind `WorkspaceController` and its internal modules.
 

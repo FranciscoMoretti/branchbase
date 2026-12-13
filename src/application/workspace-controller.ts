@@ -291,9 +291,7 @@ export interface WorkspaceControllerRuntimeOptions {
   state?: FileBranchBaseStateStore;
 }
 
-export type DevelopmentStartPreflight = (
-  worktreePath: string
-) => Promise<void> | void;
+export type DevelopmentStartPreflight = (worktreePath: string) => undefined;
 
 export interface CodexHookResult {
   accepted: boolean;
@@ -358,6 +356,7 @@ export class WorkspaceController {
   }
 
   worktreeRemovalTarget(repoPath: string, id: string) {
+    this.developmentStartPreflight?.(readOnlyWorktreePath(repoPath, id));
     const status = this.projectStatus(repoPath, { freshObservation: true });
     const worktree = status.worktrees.find((item) => item.id === id);
     if (!worktree) {
@@ -711,6 +710,7 @@ export class WorkspaceController {
     );
     // Applying connections to a stopped worktree executes no commands. Restart does.
     if (restart) {
+      this.developmentStartPreflight?.(worktree.path);
       this.assertConfigTrusted(target.repoPath, target.config);
     }
     await this.appGroups.selectProfile(target, profileId, restart);
@@ -1031,6 +1031,8 @@ export class WorkspaceController {
     }
     const target = this.appGroupTarget(repoPath, worktreeIdValue, groupId);
     if (target.config.appGroups[groupId]?.stop !== "process") {
+      // A custom Stop command may control a shared service outside our process tree.
+      this.developmentStartPreflight?.(target.worktree.path);
       this.assertConfigTrusted(target.repoPath, target.config);
     }
     return this.appGroups.stopConfiguredOrDetached(
@@ -1203,6 +1205,9 @@ export class WorkspaceController {
   }
 
   startSetup(repoPath: string, worktreeIdValue: string): void {
+    this.developmentStartPreflight?.(
+      readOnlyWorktreePath(repoPath, worktreeIdValue)
+    );
     const { workspace, worktree } = this.worktree(repoPath, worktreeIdValue);
     if (this.appGroups.hasPendingLifecycle(worktree.path)) {
       throw new Error(
@@ -1262,8 +1267,8 @@ export class WorkspaceController {
     groupId: string,
     preflight: DevelopmentStartPreflight
   ): Promise<"already-running" | "started"> {
-    await preflight(readOnlyWorktreePath(repoPath, worktreeIdValue));
-    return this.startTrustedAppGroup(repoPath, worktreeIdValue, groupId);
+    preflight(readOnlyWorktreePath(repoPath, worktreeIdValue));
+    return await this.startTrustedAppGroup(repoPath, worktreeIdValue, groupId);
   }
 
   private async restartAppGroupAfterDevelopmentPreflight(
@@ -1272,8 +1277,12 @@ export class WorkspaceController {
     groupId: string,
     preflight: DevelopmentStartPreflight
   ): Promise<"restarted"> {
-    await preflight(readOnlyWorktreePath(repoPath, worktreeIdValue));
-    return this.restartTrustedAppGroup(repoPath, worktreeIdValue, groupId);
+    preflight(readOnlyWorktreePath(repoPath, worktreeIdValue));
+    return await this.restartTrustedAppGroup(
+      repoPath,
+      worktreeIdValue,
+      groupId
+    );
   }
 
   private startTrustedAppGroup(

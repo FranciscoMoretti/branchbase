@@ -16,6 +16,7 @@ import type { ReactNode } from "react";
 import type { Observation } from "../../project/discovery-contract";
 import type { WorkspaceSnapshot } from "../../project/worktree-status-contract";
 import { BrandMark } from "../components/brand-mark";
+import { Badge } from "../components/ui/badge";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -430,6 +431,7 @@ export const Shell = (props: ShellProps) => {
   const pageTitle = branch ?? titles[location.view];
   useEffect(() => {
     document.title = [
+      import.meta.env.DEV ? "Dev" : undefined,
       !scoped && location.view === "workspace" ? "Repositories" : pageTitle,
       scoped ? name : undefined,
       "BranchBase",
@@ -509,6 +511,15 @@ export const Shell = (props: ShellProps) => {
               )
             )}
           </nav>
+          {import.meta.env.DEV && (
+            <Badge
+              className="ml-auto rounded-md bg-amber-100 text-amber-900 dark:bg-amber-400/15 dark:text-amber-300"
+              title="Development server · isolated from the installed app"
+              variant="secondary"
+            >
+              Dev
+            </Badge>
+          )}
           <MobileSearch projects={props.projects} />
         </header>
         <div className="product-content" id="main-content" tabIndex={-1}>

@@ -9,6 +9,7 @@ import {
 import { tmpdir } from "node:os";
 import pathModule from "node:path";
 
+import { developmentDirectory } from "../adapters/host/dashboard-profile";
 import { processStartMarker } from "../adapters/host/process-inspection";
 import { readRuntimeIdentity } from "../adapters/host/runtime-identity";
 
@@ -18,14 +19,12 @@ test.each(["matching", "mismatched", "legacy"])(
     const homeDirectory = mkdtempSync(
       pathModule.join(tmpdir(), "branchbase-cli-identity-")
     );
-    const controlDirectory = pathModule.join(homeDirectory, ".branchbase");
-    mkdirSync(controlDirectory);
+    const controlDirectory = developmentDirectory(
+      pathModule.resolve(import.meta.dirname, "../.."),
+      homeDirectory
+    );
+    mkdirSync(controlDirectory, { recursive: true });
     const pidFile = pathModule.join(controlDirectory, "server.pid");
-    const record = JSON.stringify({
-      pid: process.pid,
-      startMarker: processStartMarker(process.pid),
-    });
-    writeFileSync(pidFile, record);
     const runtime = readRuntimeIdentity();
     const server = Bun.serve({
       fetch: () =>
@@ -44,6 +43,12 @@ test.each(["matching", "mismatched", "legacy"])(
       hostname: "127.0.0.1",
       port: 0,
     });
+    const record = JSON.stringify({
+      pid: process.pid,
+      port: server.port,
+      startMarker: processStartMarker(process.pid),
+    });
+    writeFileSync(pidFile, record);
     const invoke = async (command: string) => {
       const child = Bun.spawn(
         [
@@ -55,7 +60,7 @@ test.each(["matching", "mismatched", "legacy"])(
         {
           env: {
             ...process.env,
-            BRANCHBASE_PORT: String(server.port),
+            BRANCHBASE_PORT: "3999",
             HOME: homeDirectory,
           },
           stderr: "pipe",
@@ -79,8 +84,9 @@ test.each(["matching", "mismatched", "legacy"])(
         } else {
           expect(result.stdout).toBe("");
           expect(result.stderr).toContain("CLI/daemon build mismatch");
-          expect(result.stderr).toContain("bbase daemon stop");
-          expect(result.stderr).toContain("bbase daemon start");
+          expect(result.stderr).not.toContain("bbase daemon stop");
+          expect(result.stderr).toContain("bun run daemon:stop");
+          expect(result.stderr).toContain("bun run daemon:start");
         }
       }
       expect(readFileSync(pidFile, "utf-8")).toBe(record);
@@ -94,3 +100,38 @@ test.each(["matching", "mismatched", "legacy"])(
   // Keep an integration-test budget for cold filesystem reads on macOS CI.
   60_000
 );
+
+test("checkout stop cannot signal a production daemon or erase its record", async () => {
+  const home = mkdtempSync(pathModule.join(tmpdir(), "branchbase-stop-"));
+  const root = pathModule.join(home, ".branchbase");
+  const pidFile = pathModule.join(root, "server.pid");
+  const production = Bun.spawn([
+    process.execPath,
+    "-e",
+    "setInterval(() => {}, 1000)",
+  ]);
+  try {
+    mkdirSync(root);
+    const record = JSON.stringify({
+      pid: production.pid,
+      startMarker: processStartMarker(production.pid),
+    });
+    writeFileSync(pidFile, record);
+    const stop = Bun.spawn(
+      [
+        process.execPath,
+        pathModule.resolve(import.meta.dirname, "../../scripts/daemon.ts"),
+        "stop",
+      ],
+      { env: { ...process.env, HOME: home }, stdout: "pipe" }
+    );
+    expect(await stop.exited).toBe(0);
+    expect(await new Response(stop.stdout).text()).toContain("already stopped");
+    expect(readFileSync(pidFile, "utf-8")).toBe(record);
+    expect(production.exitCode).toBeNull();
+  } finally {
+    production.kill();
+    await production.exited;
+    rmSync(home, { force: true, recursive: true });
+  }
+});

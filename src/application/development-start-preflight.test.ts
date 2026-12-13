@@ -86,6 +86,12 @@ it("runs the development Start preflight before local state or repository code",
     await expect(
       controller.startAppGroup(repository, worktreeId, "Chat")
     ).rejects.toThrow("Production BranchBase is already using this worktree");
+    expect(() => controller.startSetup(repository, worktreeId)).toThrow(
+      "Production BranchBase is already using this worktree"
+    );
+    expect(() =>
+      controller.worktreeRemovalTarget(repository, worktreeId)
+    ).toThrow("Production BranchBase is already using this worktree");
     expect(existsSync(statePath)).toBe(false);
     expect(existsSync(marker)).toBe(false);
   } finally {

@@ -1,8 +1,8 @@
-import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import pathModule from "node:path";
 
+import { developmentDirectory } from "../src/adapters/host/dashboard-profile";
 import { ProcessSupervisor } from "../src/adapters/host/process-supervisor";
 import { FileBranchBaseStateStore } from "../src/app-group/assignments";
 import { reserveBackingPort } from "../src/app-group/readiness";
@@ -55,11 +55,11 @@ const configuredPort = (
   if (!(Number.isInteger(port) && port >= minimum && port <= 65_535)) {
     throw new Error(`${label} must be an integer between ${minimum} and 65535`);
   }
+  if (port === 3999 || port === DEFAULT_PORTLESS_PORT) {
+    throw new Error(`${label} cannot use production port ${port}`);
+  }
   return port;
 };
-
-const developmentProfileId = (appRoot: string): string =>
-  createHash("sha256").update(realpathSync(appRoot)).digest("hex").slice(0, 16);
 
 const acquireDevelopmentOwnership = (
   controlDirectory: string
@@ -85,6 +85,9 @@ const prepareDevelopmentRouting = async (
   stateDirectory: string,
   port: number
 ): Promise<DevelopmentRouting> => {
+  if (port === 3999 || port === DEFAULT_PORTLESS_PORT) {
+    throw new Error(`Development routing cannot use production port ${port}`);
+  }
   const routing = await DevelopmentRouting.open({ port, stateDirectory });
   try {
     mkdirSync(stateDirectory, { mode: 0o700, recursive: true });
@@ -166,12 +169,7 @@ export const openDevelopmentSession = async (
 ): Promise<DevelopmentSession> => {
   const environment = options.environment ?? process.env;
   const homeDirectory = options.homeDirectory ?? homedir();
-  const controlDirectory = pathModule.join(
-    homeDirectory,
-    ".branchbase",
-    "development",
-    developmentProfileId(options.appRoot)
-  );
+  const controlDirectory = developmentDirectory(options.appRoot, homeDirectory);
   const statePath = pathModule.join(controlDirectory, "state.json");
   const portlessStateDirectory = pathModule.join(controlDirectory, "portless");
   const codexControlDirectory = pathModule.join(controlDirectory, "codex");

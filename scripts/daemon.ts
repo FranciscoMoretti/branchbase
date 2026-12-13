@@ -1,26 +1,30 @@
 #!/usr/bin/env bun
 
-import { spawn, spawnSync } from "node:child_process";
-import {
-  closeSync,
-  existsSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { homedir } from "node:os";
+import { spawn } from "node:child_process";
+import { closeSync, mkdirSync, openSync, rmSync, writeFileSync } from "node:fs";
 import pathModule from "node:path";
 
+import {
+  dashboardProfile,
+  dashboardUrl,
+  readDashboardRecord,
+} from "../src/adapters/host/dashboard-profile";
+import {
+  processIsLive,
+  processStartMarker,
+} from "../src/adapters/host/process-inspection";
 import {
   assertRuntimeUnchanged,
   readRuntimeIdentity,
 } from "../src/adapters/host/runtime-identity";
 
 const APP_ROOT = pathModule.dirname(import.meta.dirname);
-const CONTROL_DIR = pathModule.join(homedir(), ".branchbase");
-const PID_FILE = pathModule.join(CONTROL_DIR, "server.pid");
+const {
+  development,
+  directory: CONTROL_DIR,
+  entry,
+  pidFile: PID_FILE,
+} = dashboardProfile(APP_ROOT);
 const LOG_FILE = pathModule.join(CONTROL_DIR, "server.log");
 const cliArgs = process.argv.slice(2);
 const daemonArgs = cliArgs[0] === "daemon" ? cliArgs.slice(1) : cliArgs;
@@ -50,63 +54,40 @@ const selectedRepoPath = repositoryPathFromArgs(
 );
 const repoPath = selectedRepoPath ? pathModule.resolve(selectedRepoPath) : null;
 
-const appUrl = (): string =>
-  repositoryUrl(
-    `http://127.0.0.1:${process.env.BRANCHBASE_PORT ?? 3999}/`,
-    repoPath
-  );
+const origin = (): string => {
+  if (!development) {
+    return `http://127.0.0.1:${process.env.BRANCHBASE_PORT ?? 3999}`;
+  }
+  const record = readDashboardRecord(PID_FILE);
+  if (!record?.port) {
+    throw new Error(
+      "This checkout's development server is stopped. Run bun run dev."
+    );
+  }
+  return `http://127.0.0.1:${record.port}`;
+};
+const appUrl = (): string => repositoryUrl(origin(), repoPath);
 
-const openApp = (): void => {
+const browserUrl = async (pid: number | undefined) =>
+  repositoryUrl(await dashboardUrl(origin(), development, pid), repoPath);
+
+const openApp = (url: string): void => {
   if (process.env.BRANCHBASE_NO_OPEN === "1") {
     return;
   }
-  currentHost().openUrl(appUrl());
-};
-
-interface DaemonRecord {
-  pid: number;
-  startMarker: string;
-}
-
-const startMarker = (pid: number): string => {
-  const result = spawnSync("ps", ["-p", String(pid), "-o", "lstart="], {
-    encoding: "utf-8",
-  });
-  return result.status === 0 ? result.stdout.trim() : "";
-};
-
-const readPid = (file = PID_FILE): number | null => {
-  if (!existsSync(file)) {
-    return null;
-  }
-  try {
-    const record = JSON.parse(readFileSync(file, "utf-8")) as DaemonRecord;
-    return Number.isInteger(record.pid) &&
-      record.pid > 0 &&
-      record.startMarker.length > 0 &&
-      startMarker(record.pid) === record.startMarker
-      ? record.pid
-      : null;
-  } catch {
-    return null;
-  }
-};
-
-const alive = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
+  currentHost().openUrl(url);
 };
 
 const waitForHealth = async (expectedPid: number): Promise<void> => {
-  const url = `http://127.0.0.1:${process.env.BRANCHBASE_PORT ?? 3999}/api/health`;
   await pollUntil(
     async () => {
       try {
-        const response = await fetch(url);
+        if (development && readDashboardRecord(PID_FILE)?.pid !== expectedPid) {
+          return false;
+        }
+        const response = await fetch(`${origin()}/api/health`, {
+          signal: AbortSignal.timeout(2000),
+        });
         const body = (await response.json()) as {
           pid?: number;
           service?: string;
@@ -123,26 +104,33 @@ const waitForHealth = async (expectedPid: number): Promise<void> => {
     },
     {
       intervalMs: 100,
-      maxAttempts: 50,
       message: `BranchBase did not become healthy; inspect ${LOG_FILE}`,
+      timeoutMs: 15_000,
     }
   );
 };
 
 const start = async (): Promise<void> => {
   mkdirSync(CONTROL_DIR, { recursive: true });
-  const existing = readPid();
-  if (existing && alive(existing)) {
+  const existing = readDashboardRecord(PID_FILE)?.pid;
+  if (existing && processIsLive(existing)) {
     await new DaemonClient(appUrl(), fetch, runtime).verifyRuntime(existing);
-    console.log(`BranchBase is already running (pid ${existing}): ${appUrl()}`);
+    console.log(
+      `BranchBase is already running (pid ${existing}): ${await browserUrl(existing)}`
+    );
     return;
   }
-  rmSync(PID_FILE, { force: true });
+  if (!development) {
+    rmSync(PID_FILE, { force: true });
+  }
   const log = openSync(LOG_FILE, "a");
-  const child = spawn(process.execPath, ["run", "src/daemon/main.ts"], {
+  const child = spawn(process.execPath, ["run", entry], {
     cwd: APP_ROOT,
     detached: true,
-    env: { ...process.env, NODE_ENV: "production" },
+    env: {
+      ...process.env,
+      NODE_ENV: development ? "development" : "production",
+    },
     stdio: ["ignore", log, log],
   });
   closeSync(log);
@@ -150,18 +138,20 @@ const start = async (): Promise<void> => {
     throw new Error("Failed to start BranchBase");
   }
   child.unref();
-  writeFileSync(
-    PID_FILE,
-    `${JSON.stringify({ pid: child.pid, startMarker: startMarker(child.pid) })}\n`
-  );
+  if (!development) {
+    writeFileSync(
+      PID_FILE,
+      `${JSON.stringify({ pid: child.pid, startMarker: processStartMarker(child.pid) })}\n`
+    );
+  }
   await waitForHealth(child.pid);
   await new DaemonClient(appUrl(), fetch, runtime).verifyRuntime(child.pid);
-  console.log(`BranchBase started: ${appUrl()}`);
+  console.log(`BranchBase started: ${await browserUrl(child.pid)}`);
 };
 
 const status = async (): Promise<void> => {
-  const pid = readPid();
-  if (pid && alive(pid)) {
+  const pid = readDashboardRecord(PID_FILE)?.pid;
+  if (pid && processIsLive(pid)) {
     await new DaemonClient(appUrl(), fetch, runtime).verifyRuntime(pid);
     console.log(`BranchBase is running (pid ${pid})`);
     return;
@@ -170,10 +160,12 @@ const status = async (): Promise<void> => {
   process.exitCode = 1;
 };
 
-const stop = (): void => {
-  const pid = readPid();
-  if (!(pid && alive(pid))) {
-    rmSync(PID_FILE, { force: true });
+const stop = async (): Promise<void> => {
+  const pid = readDashboardRecord(PID_FILE)?.pid;
+  if (!(pid && processIsLive(pid))) {
+    if (!development) {
+      rmSync(PID_FILE, { force: true });
+    }
     console.log("BranchBase is already stopped");
     return;
   }
@@ -182,7 +174,15 @@ const stop = (): void => {
   } catch {
     // The daemon may have exited after the liveness check.
   }
-  rmSync(PID_FILE, { force: true });
+  if (development) {
+    await pollUntil(() => !processIsLive(pid), {
+      intervalMs: 100,
+      message: "Development server is still shutting down.",
+      timeoutMs: 15_000,
+    });
+  } else {
+    rmSync(PID_FILE, { force: true });
+  }
   console.log("BranchBase stopped");
 };
 
@@ -192,17 +192,18 @@ try {
   } else if (command === "status") {
     await status();
   } else if (command === "stop") {
-    stop();
+    await stop();
   } else if (command === "dashboard") {
     await new DaemonClient(appUrl(), fetch, runtime).verifyRuntime();
-    openApp();
-    console.log(appUrl());
+    const url = await browserUrl(readDashboardRecord(PID_FILE)?.pid);
+    openApp(url);
+    console.log(url);
   } else {
     console.log(
       await runCli(
         cliArgs,
         new DaemonClient(
-          `http://127.0.0.1:${process.env.BRANCHBASE_PORT ?? 3999}`,
+          command && command !== "help" && command !== "--help" ? origin() : "",
           fetch,
           runtime
         ),

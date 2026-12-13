@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import type { WorkspaceSnapshot } from "../../project/worktree-status-contract";
 import { Button } from "../components/ui/button";
@@ -20,6 +20,7 @@ export const ResourceCatalog = ({ data }: { data: WorkspaceSnapshot }) => {
   const [open, setOpen] = useState(false);
   const [id, setId] = useState("");
   const [name, setName] = useState("");
+  const nextEndpoint = useRef(0);
   const [endpoints, setEndpoints] = useState([
     { host: "127.0.0.1", key: "first", name: "database", port: "5432" },
   ]);
@@ -202,17 +203,19 @@ export const ResourceCatalog = ({ data }: { data: WorkspaceSnapshot }) => {
                 <Button
                   type="button"
                   variant="outline"
-                  onClick={() =>
+                  onClick={() => {
+                    nextEndpoint.current += 1;
+                    const key = String(nextEndpoint.current);
                     setEndpoints((current) => [
                       ...current,
                       {
                         host: "127.0.0.1",
-                        key: crypto.randomUUID(),
+                        key,
                         name: "",
                         port: "",
                       },
-                    ])
-                  }
+                    ]);
+                  }}
                 >
                   Add endpoint
                 </Button>

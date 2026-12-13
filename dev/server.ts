@@ -1,5 +1,9 @@
 import pathModule from "node:path";
 
+import {
+  dashboardUrl,
+  publishDevelopmentDashboard,
+} from "../src/adapters/host/dashboard-profile";
 import { createBranchBaseServer } from "../src/adapters/http/branchbase-server";
 import { WorkspaceController } from "../src/application/workspace-controller";
 import { openDevelopmentSession } from "./development-session";
@@ -18,12 +22,17 @@ try {
     port: session.profile.dashboardPort,
   });
   server = activeServer;
-  console.log(`BranchBase: ${await activeServer.listen()}`);
+  const url = await activeServer.listen();
+  const unpublish = publishDevelopmentDashboard(
+    session.profile.controlDirectory,
+    url
+  );
 
   let shutdownPromise: Promise<void> | undefined;
   const shutdown = () => {
     shutdownPromise ??= (async () => {
       try {
+        unpublish();
         await activeServer.close();
       } finally {
         await session.close();
@@ -43,6 +52,7 @@ try {
       void shutdownOnSignal();
     });
   }
+  console.log(`BranchBase: ${await dashboardUrl(url, true, process.pid)}`);
 } catch (error) {
   try {
     await server?.close();

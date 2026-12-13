@@ -1,11 +1,15 @@
 import pathModule from "node:path";
 
+import { dashboardProfile } from "../adapters/host/dashboard-profile";
 import {
   assertRuntimeUnchanged,
   readRuntimeIdentity,
 } from "../adapters/host/runtime-identity";
 
 const appRoot = pathModule.dirname(pathModule.dirname(import.meta.dirname));
+if (dashboardProfile(appRoot).development) {
+  throw new Error("Run bun run dev from a source checkout.");
+}
 const runtime = readRuntimeIdentity(appRoot);
 const { createDaemon } = await import("./bootstrap");
 const server = await createDaemon({

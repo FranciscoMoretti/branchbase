@@ -61,6 +61,15 @@ test("runtime identity detects same-version upgrades and installation switches, 
     writeFileSync(pathModule.join(root, "dist/index.html"), "build B");
     expect(readRuntimeIdentity(root).buildId).not.toBe(updated.buildId);
     expect(original.version).toBe("0.5.0");
+
+    mkdirSync(pathModule.join(root, "dev"));
+    const entry = pathModule.join(root, "dev/server.ts");
+    writeFileSync(entry, "// development");
+    const development = readRuntimeIdentity(root);
+    writeFileSync(pathModule.join(root, "dist/index.html"), "rebuilt package");
+    expect(readRuntimeIdentity(root)).toEqual(development);
+    writeFileSync(entry, "// different development server");
+    expect(readRuntimeIdentity(root).buildId).not.toBe(development.buildId);
   } finally {
     rmSync(temporary, { force: true, recursive: true });
   }

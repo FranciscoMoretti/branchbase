@@ -56,6 +56,31 @@ export const Status = ({ value, label }: { value: string; label?: string }) => (
     {label ?? value.charAt(0).toUpperCase() + value.slice(1)}
   </Badge>
 );
+// Browsers can withhold the Clipboard API on a plain HTTP .local origin.
+const copyText = async (value: string) => {
+  if (navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(value);
+    return;
+  }
+  const previous = document.activeElement;
+  const field = document.createElement("textarea");
+  field.value = value;
+  field.readOnly = true;
+  field.style.cssText = "position:fixed;top:0;left:-9999px";
+  document.body.append(field);
+  try {
+    field.select();
+    if (!document.execCommand("copy")) {
+      throw new Error("Copy unavailable");
+    }
+  } finally {
+    field.remove();
+    if (previous instanceof HTMLElement) {
+      previous.focus({ preventScroll: true });
+    }
+  }
+};
+
 export const CopyButton = ({
   value,
   label = "Copy",
@@ -79,7 +104,7 @@ export const CopyButton = ({
       disabled={!value}
       onClick={async () => {
         try {
-          await navigator.clipboard.writeText(value);
+          await copyText(value);
           setState("copied");
         } catch {
           setState("failed");

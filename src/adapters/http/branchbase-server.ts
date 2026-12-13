@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { createReadStream, existsSync, statSync } from "node:fs";
 import { createServer } from "node:http";
-import type { IncomingMessage, ServerResponse } from "node:http";
+import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import pathModule from "node:path";
 import { promisify } from "node:util";
 
@@ -32,7 +32,7 @@ import { ProjectStatusSchema } from "../../project/status-contract";
 import { WorkspaceSnapshotSchema } from "../../project/worktree-status-contract";
 import { processStartMarker } from "../host/process-inspection";
 import {
-  DAEMON_RESTART_INSTRUCTIONS,
+  daemonRestartInstructions,
   readRuntimeIdentity,
   RUNTIME_HEADER,
   RUNTIME_PATH_PREFIX,
@@ -86,13 +86,18 @@ export interface BranchBaseServer {
 }
 
 const createDevelopmentServer = async (
-  appRoot: string
+  appRoot: string,
+  server: Server
 ): Promise<ViteDevServer> => {
   const { createServer: createViteServer } = await import("vite");
   return createViteServer({
     appType: "spa",
     root: appRoot,
-    server: { middlewareMode: true },
+    server: {
+      allowedHosts: ["dev.branchbase.local"],
+      hmr: { server },
+      middlewareMode: true,
+    },
   });
 };
 
@@ -152,9 +157,7 @@ export const createBranchBaseServer = async (
   const host = options.host ?? "127.0.0.1";
   const configuredPort = options.port ?? 3999;
   const token = randomBytes(32).toString("base64url");
-  const vite: ViteDevServer | null = options.development
-    ? await createDevelopmentServer(options.appRoot)
-    : null;
+  let vite: ViteDevServer | null = null;
   let codexHookCapability: ReturnType<typeof createCodexHookCapability> | null =
     null;
   let handleCodexHook: ReturnType<typeof createCodexHookRequestHandler> | null =
@@ -372,7 +375,7 @@ export const createBranchBaseServer = async (
         if (!url.pathname.startsWith(prefix)) {
           sendJson(response, 409, {
             code: "daemon-build-mismatch",
-            error: `CLI/daemon build mismatch. ${DAEMON_RESTART_INSTRUCTIONS}`,
+            error: `CLI/daemon build mismatch. ${daemonRestartInstructions(runtime.installationPath)}`,
           });
           return;
         }
@@ -382,7 +385,7 @@ export const createBranchBaseServer = async (
       if (expectedBuild !== undefined && expectedBuild !== runtime.buildId) {
         sendJson(response, 409, {
           code: "daemon-build-mismatch",
-          error: `CLI/daemon build mismatch. ${DAEMON_RESTART_INSTRUCTIONS}`,
+          error: `CLI/daemon build mismatch. ${daemonRestartInstructions(runtime.installationPath)}`,
         });
         return;
       }
@@ -413,6 +416,10 @@ export const createBranchBaseServer = async (
       );
     }
   });
+
+  if (options.development) {
+    vite = await createDevelopmentServer(options.appRoot, server);
+  }
 
   const closeHttpServer = (): Promise<void> => {
     if (!server.listening) {
