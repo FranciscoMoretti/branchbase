@@ -1,6 +1,6 @@
 {
   "name": "branchbase",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "description": "A local control plane for running apps across Git worktrees.",
   "keywords": [
     "branchbase",
@@ -23,6 +23,9 @@
     "bbase": "scripts/daemon.ts",
     "branchbase": "scripts/daemon.ts"
   },
+  "workspaces": [
+    "website"
+  ],
   "files": [
     "dist",
     "plugins",
@@ -41,6 +44,7 @@
   },
   "scripts": {
     "build": "vite build",
+    "build:all": "turbo run build",
     "daemon:start": "bun scripts/daemon.ts start",
     "daemon:status": "bun scripts/daemon.ts status",
     "daemon:stop": "bun scripts/daemon.ts stop",
@@ -53,9 +57,11 @@
     "test:pack": "bun scripts/test-packed-artifact.ts",
     "test:types": "tsc --noEmit",
     "lint:fix": "ultracite fix",
-    "docs:dev": "bun run --cwd website dev",
-    "docs:build": "bun run --cwd website build",
-    "docs:validate": "bun run --cwd website validate"
+    "docs:dev": "turbo run dev --filter=branchbase-docs --",
+    "docs:build": "turbo run build --filter=branchbase-docs",
+    "docs:validate": "turbo run validate --filter=branchbase-docs",
+    "docs:verify": "turbo run verify --filter=branchbase-docs",
+    "docs:preview": "turbo run preview --filter=branchbase-docs --"
   },
   "dependencies": {
     "@base-ui/react": "^1.6.0",
@@ -63,6 +69,8 @@
     "@hookform/resolvers": "^5.4.0",
     "@tanstack/react-query": "^5.80.3",
     "@tanstack/react-table": "^8.21.3",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "cmdk": "^1.1.1",
@@ -91,10 +99,12 @@
     "oxfmt": "0.67.0",
     "oxlint": "1.82.0",
     "tailwindcss": "^4.3.2",
+    "turbo": "2.11.14",
     "typescript": "6.0.2",
     "ultracite": "7.11.0"
   },
   "engines": {
     "bun": ">=1.3.0"
-  }
+  },
+  "packageManager": "bun@1.3.11"
 }

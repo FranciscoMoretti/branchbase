@@ -88,6 +88,7 @@ import { stopApps } from "./commands/stop-apps";
 import { trustRepository } from "./commands/trust-repository";
 import { updateRepositoryConfig } from "./commands/update-repository-config";
 import { reconcileProject } from "./reconciliation";
+import { RemoteMachines } from "./remote-machines";
 
 export { MissingWorktreeConfigError } from "../configuration/missing-config-error";
 
@@ -299,6 +300,7 @@ export interface CodexHookResult {
 }
 
 export class WorkspaceController {
+  readonly remotes: RemoteMachines;
   private readonly diskUsage = new WorktreeDiskUsageCache(
     measureDirectoryDiskUsage
   );
@@ -332,6 +334,7 @@ export class WorkspaceController {
     this.processes = runtime.processes ?? new ProcessSupervisor();
     this.routing = runtime.routing ?? new PortlessRoutingEngine();
     this.state = runtime.state ?? new FileBranchBaseStateStore();
+    this.remotes = new RemoteMachines(pathModule.dirname(this.state.path));
     this.product = new ProductStore(pathModule.dirname(this.state.path));
     this.discovery = new ProjectDiscovery(
       this.product,
@@ -347,6 +350,7 @@ export class WorkspaceController {
   }
 
   close(): Promise<void> {
+    this.remotes.close();
     this.diskUsage.close();
     return this.codexAdapter.close();
   }

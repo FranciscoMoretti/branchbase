@@ -28,6 +28,7 @@ import {
   FoldersResponseSchema,
   ObservationSchema,
 } from "../../project/discovery-contract";
+import { remoteRequest } from "../../project/remote-contract";
 import { ProjectStatusSchema } from "../../project/status-contract";
 import { WorkspaceSnapshotSchema } from "../../project/worktree-status-contract";
 import { processStartMarker } from "../host/process-inspection";
@@ -61,6 +62,7 @@ export type BranchBaseServerController = Pick<
   Partial<
     Pick<
       WorkspaceController,
+      | "remotes"
       | "projects"
       | "activity"
       | "observeRepository"
@@ -329,6 +331,64 @@ export const createBranchBaseServer = async (
     sendJson(response, 200, result);
   };
 
+  const handleRemote = async (
+    request: IncomingMessage,
+    response: ServerResponse
+  ) => {
+    const authority = request.headers.host;
+    const port = request.socket.localPort;
+    const name = options.development ? "dev.branchbase" : "branchbase";
+    if (
+      !controller.remotes ||
+      request.method !== "POST" ||
+      !authorized(request) ||
+      !["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(
+        request.socket.remoteAddress ?? ""
+      ) ||
+      ![
+        `${name}.local`,
+        `${name}.localhost`,
+        `127.0.0.1:${port}`,
+        `localhost:${port}`,
+        `[::1]:${port}`,
+      ].includes(authority ?? "") ||
+      request.headers.origin !== `http://${authority}` ||
+      !request.headers["content-type"]?.startsWith("application/json")
+    ) {
+      sendJson(response, 403, {
+        error: "Use the local dashboard to manage SSH connections.",
+      });
+      return;
+    }
+    const action = remoteRequest.parse(await readJson(request));
+    response.setHeader("cache-control", "no-store");
+    if (action.action !== "attach") {
+      sendJson(response, 200, await controller.remotes.execute(action));
+      return;
+    }
+    if (response.destroyed) {
+      return;
+    }
+    const terminal = controller.remotes.attach(action, (data) => {
+      if (!response.destroyed && response.writableLength < 2 * 1024 * 1024) {
+        response.write(data);
+      } else {
+        terminal.close();
+      }
+    });
+    response.writeHead(200, {
+      "content-type": "application/octet-stream",
+      "x-content-type-options": "nosniff",
+    });
+    response.flushHeaders();
+    response.once("close", terminal.close);
+    try {
+      await terminal.exited;
+    } finally {
+      response.end();
+    }
+  };
+
   const serveUi = (
     request: IncomingMessage,
     response: ServerResponse,
@@ -370,6 +430,7 @@ export const createBranchBaseServer = async (
         : httpOrigin(host, configuredPort)
     );
     try {
+      response.setHeader("x-frame-options", "DENY");
       if (url.pathname.startsWith(RUNTIME_PATH_PREFIX)) {
         const prefix = `${RUNTIME_PATH_PREFIX}${runtime.buildId}/`;
         if (!url.pathname.startsWith(prefix)) {
@@ -400,6 +461,10 @@ export const createBranchBaseServer = async (
       if (request.method === "GET" && (await handleGetApi(url, response))) {
         return;
       }
+      if (url.pathname === "/api/remote") {
+        await handleRemote(request, response);
+        return;
+      }
       const commandMatch =
         request.method === "POST" ? COMMAND_PATH.exec(url.pathname) : null;
       const command = commandMatch?.groups?.command;
@@ -421,11 +486,18 @@ export const createBranchBaseServer = async (
     vite = await createDevelopmentServer(options.appRoot, server);
   }
 
-  const closeHttpServer = (): Promise<void> => {
+  const closeHttpServer = async (): Promise<void> => {
     if (!server.listening) {
-      return Promise.resolve();
+      return;
     }
-    return promisify(server.close.bind(server))();
+    // A browser can leave a streaming socket half-open after navigation.
+    const timer = setTimeout(() => server.closeAllConnections(), 2000);
+    timer.unref();
+    try {
+      await promisify(server.close.bind(server))();
+    } finally {
+      clearTimeout(timer);
+    }
   };
 
   const cleanupCodexHookCapability = (): void => {

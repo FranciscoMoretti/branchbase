@@ -1,0 +1,57 @@
+---
+title: Connect a remote machine
+description: Open a terminal on a Linux host, leave Claude Code running, and preview a remote app in your Mac browser.
+search:
+  keywords: [Claude Code, tmux, SSH, port forwarding, Tailscale]
+sidebar:
+  label: Remote machines
+  badge: Preview
+---
+
+<Callout type="note" title="BranchBase 0.7 preview">
+  Use the [development
+  dashboard](/getting-started/installation#run-the-development-source) for
+  Machines. BranchBase runs on your Mac. Your Linux machine only needs SSH and
+  the tools below.
+</Callout>
+
+## Prepare the Linux machine
+
+Use an account you trust. The terminal runs with that account’s permissions. Install Git to find worktrees, tmux to keep terminals running, and optionally lsof to discover ports. On Debian or Ubuntu, run this on the remote host.
+
+```sh
+sudo apt install git tmux lsof
+```
+
+On your Mac, use Bun 1.3.5 or newer for interactive terminals. Confirm that you can sign in over SSH and verify the host key. Then check that SSH can connect without prompting. Replace `cloud-pc` with your SSH alias or `user@host`.
+
+```sh
+ssh -o BatchMode=yes cloud-pc true
+```
+
+A successful check exits silently. If it fails, check your SSH key or agent. Configure custom ports and jump hosts in `~/.ssh/config`. A Tailscale hostname works wherever you would use a regular SSH hostname.
+
+## Add the host
+
+1. On your Mac, open **Machines → Add machine**.
+2. Enter a name and the **SSH host** you just tested.
+3. Under **Repository paths**, enter one absolute path per line, such as `/home/alex/code/atlas`. Leave this blank if you only need existing tmux sessions or a preview by port.
+4. Select **Save and connect**. BranchBase lists the worktrees and terminal sessions it finds.
+
+## Resume Claude Code
+
+Choose **Terminal** beside a worktree to open its tmux session. If Claude Code is installed on the host, run `claude` there.
+
+Choose **Detach** to leave the session running. When you return, select **Attach** under **Terminal sessions**. You can also attach to tmux sessions started outside BranchBase. A process started in a plain SSH shell cannot be attached this way.
+
+## Preview a remote app
+
+Start an HTTP server on the host, then refresh the machine in BranchBase. Select the port beside the worktree. If the port is missing, enter it under **Private previews** and choose **Open preview**. Use a port from 1024 to 65535.
+
+BranchBase forwards a local browser address to the remote app over SSH. For example, an app on remote port `3000` gets an available port on your Mac, even when a local app already uses `3000`.
+
+- **The page won't load.** Check that the app responds on the host’s `127.0.0.1` and the SSH server permits local forwarding.
+- **The page loads but live reload fails.** Check whether the dev server hardcodes a host, port, or WebSocket URL.
+- **A saved link stopped working.** Open the preview again. Its local address can change after reconnecting.
+
+Only open previews of apps you trust. **Disconnect** closes this machine’s local terminal connections and preview tunnels. Remote tmux sessions keep running.

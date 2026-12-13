@@ -1,4 +1,5 @@
 import {
+  ServerIcon,
   ActivityIcon,
   BoxesIcon,
   ChevronsUpDownIcon,
@@ -374,6 +375,12 @@ const Navigation = ({
         <SidebarMenu>
           {scoped && runningLink}
           <NavigationLink
+            active={location.view === "machines"}
+            href={hrefFor({ view: "machines" })}
+            icon={ServerIcon}
+            label="Machines"
+          />
+          <NavigationLink
             active={location.view === "machine"}
             href={hrefFor({ view: "machine" })}
             icon={SettingsIcon}
@@ -402,6 +409,7 @@ const titles = {
   infrastructure: "Infrastructure",
   logs: "Logs",
   machine: "Settings",
+  machines: "Machines",
   running: "Running",
   settings: "Settings",
   workspace: "Overview",

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import pathModule from "node:path";
 
 import { AppGroupLifecycleError } from "../../app-group/lifecycle-error";
+import { RemoteMachines } from "../../application/remote-machines";
 import { ProductCatalogError } from "../../project/catalog";
 import { RUNTIME_HEADER } from "../host/runtime-identity";
 import { createBranchBaseServer } from "./branchbase-server";
@@ -383,4 +384,59 @@ describe("BranchBase HTTP server", () => {
         .every((listener) => previousExitListeners.has(listener))
     ).toBe(true);
   });
+});
+
+it("limits machine operations to a token-bearing request from the correct dashboard origin", async () => {
+  const appRoot = mkdtempSync(
+    pathModule.join(tmpdir(), "branchbase-remote-http-")
+  );
+  const remotes = new RemoteMachines(appRoot);
+  const controller = {
+    close: () => {
+      remotes.close();
+      return Promise.resolve();
+    },
+    remotes,
+  } as BranchBaseServerController;
+  const server = await createBranchBaseServer({
+    appRoot,
+    controller,
+    enableCodexHooks: false,
+    port: 0,
+    runtime: testRuntime,
+  });
+  try {
+    const url = await server.listen();
+    const { origin } = new URL(url);
+    const session = await fetch(new URL("/api/session", url));
+    const { token } = (await session.json()) as { token: string };
+    const post = (headers: Record<string, string>) =>
+      fetch(new URL("/api/remote", url), {
+        body: JSON.stringify({ action: "list" }),
+        headers: { "content-type": "application/json", ...headers },
+        method: "POST",
+      });
+    const ok = await post({ origin, "x-branchbase-token": token });
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toEqual({ machines: [] });
+    const blocked = await Promise.all([
+      post({ origin }),
+      post({ "x-branchbase-token": token }),
+      post({ origin: "http://unrelated.test", "x-branchbase-token": token }),
+      post({
+        host: "unrelated.test",
+        origin: "http://unrelated.test",
+        "x-branchbase-token": token,
+      }),
+      post({
+        host: "dev.branchbase.local",
+        origin: "http://dev.branchbase.local",
+        "x-branchbase-token": token,
+      }),
+    ]);
+    expect(blocked.map((r) => r.status)).toEqual([403, 403, 403, 403, 403]);
+  } finally {
+    await server.close();
+    rmSync(appRoot, { force: true, recursive: true });
+  }
 });

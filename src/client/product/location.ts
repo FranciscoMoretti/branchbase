@@ -12,6 +12,7 @@ export type ProductView =
   | "activity"
   | "settings"
   | "running"
+  | "machines"
   | "machine";
 
 /** Normalized URL state; empty identifiers mean no selection. */
@@ -33,7 +34,7 @@ interface NoSelection {
 export type ProductRoute =
   | (NoSelection & {
       repo?: never;
-      view?: "workspace" | "activity" | "running" | "machine";
+      view?: "workspace" | "activity" | "running" | "machine" | "machines";
       section?: never;
     })
   | (NoSelection & {
@@ -69,6 +70,7 @@ const isProductView = (value: unknown): value is ProductView =>
   value === "activity" ||
   value === "settings" ||
   value === "running" ||
+  value === "machines" ||
   value === "machine";
 
 /** The only boundary at which untrusted URL values become product navigation state. */
@@ -76,14 +78,9 @@ export const parseLocation = (search: string): ProductLocation => {
   const params = new URLSearchParams(search);
   const requestedView = params.get("view") ?? params.get("page");
   let view = isProductView(requestedView) ? requestedView : "workspace";
-  const repo =
-    view === "running" || view === "machine" ? "" : (params.get("repo") ?? "");
-  if (
-    !repo &&
-    view !== "activity" &&
-    view !== "running" &&
-    view !== "machine"
-  ) {
+  const globalView = ["running", "machine", "machines"].includes(view);
+  const repo = globalView ? "" : (params.get("repo") ?? "");
+  if (!repo && view !== "activity" && !globalView) {
     view = "workspace";
   }
   const worktree =
@@ -105,7 +102,7 @@ export const readLocation = (): ProductLocation =>
 
 export const routeForLocation = (location: ProductLocation): ProductRoute => {
   const { repo, view, worktree, group, panel, section } = location;
-  if (view === "running" || view === "machine") {
+  if (view === "running" || view === "machine" || view === "machines") {
     return { view };
   }
   if (!repo) {

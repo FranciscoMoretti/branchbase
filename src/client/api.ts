@@ -31,7 +31,7 @@ export class BranchBaseApiError extends Error {
   }
 }
 
-const responseJson = async (response: Response): Promise<unknown> => {
+export const responseJson = async (response: Response): Promise<unknown> => {
   let body: unknown;
   try {
     body = await response.json();
@@ -98,7 +98,7 @@ export const fetchProjectStatus = async (repoPath: string) =>
   ProjectStatusSchema.parse(
     await getJson(`/api/project-status?${new URLSearchParams({ repoPath })}`)
   );
-const token = (): Promise<string> => {
+export const token = (): Promise<string> => {
   if (!sessionToken) {
     sessionToken = (async () => {
       try {
