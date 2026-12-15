@@ -195,14 +195,16 @@ test("saved projects survive controller restart and unavailable configuration ca
   const { controller, repoPath, directory } = observedFixture();
   try {
     await controller.execute("save-project", { name: "My project", repoPath });
-    expect(controller.projects()[0]).toMatchObject({
+    const [saved] = await controller.projects();
+    expect(saved).toMatchObject({
       name: "My project",
       path: repoPath,
     });
     writeFileSync(pathModule.join(repoPath, ".branchbase.json"), "invalid");
-    expect(controller.projects()[0].workspace).toBeNull();
+    const [invalid] = await controller.projects();
+    expect(invalid.workspace).toBeNull();
     controller.removeProject(repoPath);
-    expect(controller.projects()).toHaveLength(0);
+    expect(await controller.projects()).toHaveLength(0);
     expect(
       new ProductStore(pathModule.join(directory, "runtime"))
         .events(repoPath)
@@ -220,7 +222,7 @@ test("saved projects can be removed through a symlink alias", async () => {
   try {
     controller.saveProject(repoPath);
     controller.removeProject(alias);
-    expect(controller.projects()).toHaveLength(0);
+    expect(await controller.projects()).toHaveLength(0);
   } finally {
     await controller.close();
   }
@@ -245,7 +247,7 @@ test("project removal and trust revocation preserve retained runtime ownership",
     );
     expect(() => controller.removeProject(repoPath)).toThrow("Retained runs");
     expect(() => controller.revokeTrust(repoPath)).toThrow("Stop App groups");
-    expect(controller.projects()).toHaveLength(1);
+    expect(await controller.projects()).toHaveLength(1);
     expect(state.run({ instanceId, repoPath })).not.toBeNull();
   } finally {
     await controller.close();

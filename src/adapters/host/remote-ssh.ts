@@ -9,6 +9,7 @@ import type {
   TerminalRequest,
 } from "../../project/remote-contract";
 import { parseCwds, parseListeners } from "./host-observation";
+import { openTerminal } from "./interactive-terminal";
 import { reconnectingTerminal } from "./reconnecting-terminal";
 
 export interface Tunnel {
@@ -229,6 +230,9 @@ const forward = async (
 export const remoteClaude =
   'for bin in "$HOME/.local/bin/claude" /opt/homebrew/bin/claude /usr/local/bin/claude /usr/bin/claude; do if [ -f "$bin" ] && [ -x "$bin" ]; then break; fi; done; [ -f "$bin" ] && [ -x "$bin" ] || exit 127';
 export const terminalCommand = (target: TerminalRequest["target"]) => {
+  if ("repoPath" in target) {
+    throw new Error("Local worktrees cannot use SSH");
+  }
   if ("claude" in target) {
     return remoteShell(
       `${remoteClaude}; exec "$bin" attach ${quote(target.claude)}`
@@ -245,13 +249,8 @@ export const terminalCommand = (target: TerminalRequest["target"]) => {
   const name = `bb-${createHash("sha256").update(target.path).digest("hex").slice(0, 16)}`;
   return `cd ${quote(target.path)} && exec tmux new-session -A -s ${name}`;
 };
-const attach: RemoteTransport["attach"] = (host, request, output) => {
-  if (typeof Bun.Terminal !== "function") {
-    throw new TypeError(
-      "Upgrade Bun on this computer to enable interactive terminals."
-    );
-  }
-  const child = Bun.spawn(
+const attach: RemoteTransport["attach"] = (host, request, output) =>
+  openTerminal(
     [
       "ssh",
       ...sshFlags,
@@ -261,40 +260,9 @@ const attach: RemoteTransport["attach"] = (host, request, output) => {
       host,
       terminalCommand(request.target),
     ],
-    {
-      env: { ...process.env, TERM: "xterm-256color" },
-      terminal: {
-        cols: request.cols,
-        data: (_, data) => output(data),
-        rows: request.rows,
-      },
-    }
+    request,
+    output
   );
-  const tty = child.terminal;
-  if (!tty) {
-    child.kill();
-    throw new Error("Failed to allocate a terminal");
-  }
-  return {
-    close: () => {
-      if (child.exitCode === null) {
-        child.kill();
-      }
-      tty.close();
-    },
-    exited: (async () => {
-      try {
-        return await child.exited;
-      } finally {
-        tty.close();
-      }
-    })(),
-    resize: (cols, rows) => tty.resize(cols, rows),
-    write: (text) => {
-      tty.write(text);
-    },
-  };
-};
 
 export const sshTransport: RemoteTransport = {
   attach: reconnectingTerminal(attach),

@@ -5,6 +5,8 @@ description: Inspect projects, control the daemon, and invoke the same operation
 
 The CLI and dashboard share validation and command-approval rules. Start the daemon before querying projects or executing operations. `branchbase help` works without a daemon.
 
+Use `branchbase <command> --help` to see its flags, for example `branchbase worktree create --help`. When developing BranchBase from a checkout, replace `branchbase` with `bun scripts/daemon.ts`. Installed commands always target production.
+
 ## Daemon and dashboard
 
 ```sh
@@ -21,13 +23,41 @@ After an upgrade or installation switch, startup, status, dashboard opening, and
 ## Project queries
 
 ```sh
-branchbase project list --json
+branchbase project list --disk skip --json
+branchbase project disk --repo .
 branchbase project status --repo /absolute/path/to/project --json
+branchbase project observe --repo .
+branchbase project workspace --repo .
+branchbase folder list
+branchbase activity --repo .
+branchbase codex list --repo .
 ```
+
+Use `project list --disk skip` to list repositories without requesting folder scans. The default `project list` keeps disk measurements for existing scripts. `project disk --repo .` returns the total for one repository and its worktrees. It waits up to four seconds for missing sizes. The daemon keeps recent measurements across restarts. When it has an older total, it returns that immediately and refreshes it in the background. If the state is `pending`, run it again to read the updated result.
 
 Use the returned worktree IDs and group IDs for subsequent commands. Add `--json` for structured output.
 
-## Application lifecycle
+## Last activity
+
+```sh
+branchbase last-activity --json
+branchbase last-activity --repo . --json
+```
+
+The first command returns the latest signal for each saved repository. The second groups results by worktree. Each item includes a timestamp, source and explanation. Sources include BranchBase events, commits at HEAD, edits to non-ignored files, Codex task updates and local Claude Code sessions. An idle Claude session contributes its start time. A working session contributes the time BranchBase observed it working. Missing integrations are skipped.
+
+The dashboard shows these results under **Display → Last activity**. It checks the BranchBase event history every five seconds. Git and agent observations are cached for one minute across repositories and 15 seconds within a repository. `--mode quick` returns early while a scan runs. When `pending` is true, repeat the query for the remaining results. Use `branchbase activity` for the recorded BranchBase event feed.
+
+## Worktrees and apps
+
+```sh
+branchbase worktree create --repo . --branch feat/invites --create-branch true --folder-name invites
+branchbase app start --repo . --worktree WORKTREE_ID --group applications
+branchbase app restart --repo . --worktree WORKTREE_ID --group applications
+branchbase app stop --repo . --worktree WORKTREE_ID --group applications
+```
+
+Use JSON for arrays and objects, such as `--worktree-ids '["main","invites"]'`. For scripts, the equivalent `execute` commands still accept a single JSON payload.
 
 ```sh
 branchbase execute start-apps --input '{"repoPath":"/absolute/path/to/project","worktreeId":"WORKTREE_ID","appGroupName":"applications"}'
@@ -44,6 +74,61 @@ branchbase logs --repo /absolute/path/to/project --worktree WORKTREE_ID --group 
 ```
 
 This returns the available managed-log lines; it is not a streaming follow command. BranchBase cannot retrieve logs from arbitrary externally launched processes.
+
+## Machines and previews
+
+Save an SSH host using its alias or `user@host`. Repeat `--repo` for additional absolute paths on the Linux host. To update a saved machine, include `--machine NAME`. Omitted settings are preserved. Use `--clear-repos` to remove its repository paths.
+
+```sh
+branchbase machine save --name Cloud --host cloud-pc --repo /home/alex/atlas
+branchbase machine list --json
+branchbase machine connect --machine Cloud
+branchbase claude list --machine Cloud
+branchbase preview open --machine Cloud --port 3000
+branchbase preview stop --machine Cloud --port 3000
+branchbase machine disconnect --machine Cloud
+```
+
+Opening a preview prints the local URL. Use `branchbase claude list` for local sessions. Disconnecting keeps the machine saved. Use `branchbase machine remove --machine Cloud` to forget it.
+
+## Interactive terminals
+
+Choose **Terminal** next to a worktree in **Machines** or in the **Logs** tab of an app group. The terminal opens a separate shell. Your app keeps running and its log stream stays read-only. Interactive terminals require Bun 1.3.5 or newer.
+
+### Open a shell
+
+Run `branchbase terminal` from a registered repository root. To open a linked checkout, specify the registered project and a worktree ID from `branchbase project status`.
+
+```sh
+branchbase terminal --repo /absolute/path/to/project --worktree WORKTREE_ID
+```
+
+Local shells start in the checkout without loading your personal shell configuration. Closing the window or pressing **Ctrl+]** ends this shell. The shell runs as your user. Review commands before typing them. Manually entering a command does not approve a repository configuration.
+
+### Connect over SSH
+
+Save your Linux host with `machine save` or in [Machines](/guides/remote-machines). Use its name, SSH host or machine ID. Listing the host refreshes its worktrees and tmux sessions.
+
+```sh
+branchbase terminal list --machine cloud-pc
+branchbase terminal --machine cloud-pc --path /home/alex/atlas
+branchbase terminal --machine cloud-pc --session demo
+```
+
+Use **Ctrl+]** to detach. The remote tmux session stays open. **Ctrl+C** goes to the running program. To return to [Claude Code](/guides/claude-code), use `--claude BACKGROUND_ID` or `--pane %N` in place of `--session demo`. BranchBase verifies the selected target against the host’s active Claude sessions.
+
+### Send a command or reply
+
+Open **Machines → Open terminals** or run the following in a second terminal. Match the ID to the one shown in the dashboard or printed when the CLI attached.
+
+```sh
+branchbase terminal list --json
+branchbase terminal send TERMINAL_ID -- 'git status --short'
+```
+
+Send accepts a single line up to 4,096 characters and presses Enter. It appends to any text already typed. Check the current prompt first. A shell can execute a command, while Claude Code can interpret the same input as a message or a response to a permission prompt. Avoid secrets in CLI arguments and shell history.
+
+The original terminal shows the output. **Input sent** confirms delivery to the terminal. It does not report command success. Closing or detaching invalidates the ID. To reach a detached tmux session, attach again and use the new ID.
 
 ## Managed resources
 

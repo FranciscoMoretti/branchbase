@@ -10,27 +10,15 @@ import type { ViteDevServer } from "vite";
 
 import { AppGroupLifecycleError } from "../../app-group/lifecycle-error";
 import { isBranchBaseCommandName } from "../../application/command-contract";
+import { operations, isQueryName } from "../../application/operations";
+import type { QueryName, QueryInput } from "../../application/operations";
 import {
   MissingWorktreeConfigError,
   WorkspaceController,
 } from "../../application/workspace-controller";
 import { createCodexHookCapability } from "../../codex/codex-hook-capability";
-import {
-  CodexIntegrationSnapshotSchema,
-  CodexIntegrationUnavailableError,
-} from "../../codex/codex-integration";
+import { CodexIntegrationUnavailableError } from "../../codex/codex-integration";
 import { ProductCatalogError } from "../../project/catalog";
-import {
-  ActivityResponseSchema,
-  ProjectsResponseSchema,
-} from "../../project/catalog-contract";
-import {
-  FoldersResponseSchema,
-  ObservationSchema,
-} from "../../project/discovery-contract";
-import { remoteRequest } from "../../project/remote-contract";
-import { ProjectStatusSchema } from "../../project/status-contract";
-import { WorkspaceSnapshotSchema } from "../../project/worktree-status-contract";
 import { processStartMarker } from "../host/process-inspection";
 import {
   daemonRestartInstructions,
@@ -40,11 +28,17 @@ import {
 } from "../host/runtime-identity";
 import type { RuntimeIdentity } from "../host/runtime-identity";
 import { createCodexHookRequestHandler } from "./codex-hook-route";
-import {
-  LogsQuerySchema,
-  LogsResponseSchema,
-  WorkspaceQuerySchema,
-} from "./schemas";
+
+const query =
+  <K extends QueryName>(
+    name: K,
+    readQuery: (input: QueryInput<K>) => unknown
+  ) =>
+  async (params: URLSearchParams) => {
+    const { input, result } = operations.queries[name];
+    const args = input.parse(Object.fromEntries(params)) as QueryInput<K>;
+    return result.parse(await readQuery(args));
+  };
 
 const MAX_BODY = 64 * 1024;
 const COMMAND_PATH = /^\/api\/commands\/(?<command>[a-z-]+)$/u;
@@ -64,7 +58,9 @@ export type BranchBaseServerController = Pick<
       WorkspaceController,
       | "remotes"
       | "projects"
+      | "projectDisk"
       | "activity"
+      | "lastActivity"
       | "observeRepository"
       | "developmentFolders"
       | "refreshProjectStatus"
@@ -177,84 +173,41 @@ export const createBranchBaseServer = async (
     );
   };
 
-  const handleDiscoveryGet = (url: URL, response: ServerResponse): boolean => {
-    if (url.pathname === "/api/observation") {
-      if (!controller.observeRepository) {
-        sendJson(response, 501, {
-          code: "observation-unavailable",
-          error: "Repository observation is unavailable.",
-        });
-        return true;
-      }
-      sendJson(
-        response,
-        200,
-        ObservationSchema.parse(
-          controller.observeRepository(url.searchParams.get("repoPath") ?? "")
-        )
-      );
-      return true;
-    }
-    if (url.pathname === "/api/development-folders") {
-      sendJson(
-        response,
-        200,
-        FoldersResponseSchema.parse({
-          folders: controller.developmentFolders?.() ?? [],
-        })
-      );
-      return true;
-    }
-    return false;
-  };
+  const handlers = {
+    activity: query("activity", ({ repoPath }) => ({
+      events: controller.activity?.(repoPath) ?? [],
+    })),
+    codex: query("codex", ({ repoPath }) => controller.inspectCodex(repoPath)),
+    "development-folders": query("development-folders", () => ({
+      folders: controller.developmentFolders?.() ?? [],
+    })),
+    "last-activity": query("last-activity", ({ repoPath, mode }) =>
+      controller.lastActivity?.(repoPath, mode)
+    ),
+    logs: query("logs", ({ repoPath, worktreeId, appGroupName }) => ({
+      lines: controller.logs(repoPath, worktreeId, appGroupName),
+    })),
+    observation: query("observation", ({ repoPath }) =>
+      controller.observeRepository?.(repoPath)
+    ),
+    "project-disk": query("project-disk", ({ repoPath }) =>
+      controller.projectDisk?.(repoPath)
+    ),
+    "project-status": query("project-status", ({ repoPath }) =>
+      controller.refreshProjectStatus?.(repoPath)
+    ),
+    projects: query("projects", async ({ disk }) => ({
+      projects:
+        (await controller.projects?.({ measureDisk: disk !== "skip" })) ?? [],
+    })),
+    workspace: query("workspace", ({ repoPath }) =>
+      controller.inspect(repoPath)
+    ),
+  } satisfies Record<QueryName, (params: URLSearchParams) => Promise<unknown>>;
   const handleGetApi = async (
     url: URL,
     response: ServerResponse
   ): Promise<boolean> => {
-    if (url.pathname === "/api/project-status") {
-      if (!controller.refreshProjectStatus) {
-        sendJson(response, 501, {
-          code: "project-status-unavailable",
-          error: "Project status is unavailable",
-        });
-        return true;
-      }
-      const { repoPath } = WorkspaceQuerySchema.parse(
-        Object.fromEntries(url.searchParams)
-      );
-      sendJson(
-        response,
-        200,
-        ProjectStatusSchema.parse(controller.refreshProjectStatus(repoPath))
-      );
-      return true;
-    }
-    if (handleDiscoveryGet(url, response)) {
-      return true;
-    }
-    if (url.pathname === "/api/projects") {
-      sendJson(
-        response,
-        200,
-        ProjectsResponseSchema.parse({
-          projects: controller.projects?.() ?? [],
-        })
-      );
-      return true;
-    }
-    if (url.pathname === "/api/activity") {
-      sendJson(
-        response,
-        200,
-        ActivityResponseSchema.parse({
-          events:
-            controller.activity?.(
-              url.searchParams.get("repoPath") ?? undefined
-            ) ?? [],
-        })
-      );
-      return true;
-    }
     if (url.pathname === "/api/health") {
       sendJson(response, 200, {
         ok: true,
@@ -268,43 +221,23 @@ export const createBranchBaseServer = async (
       sendJson(response, 200, { token });
       return true;
     }
-    if (url.pathname === "/api/workspace") {
-      const { repoPath } = WorkspaceQuerySchema.parse(
-        Object.fromEntries(url.searchParams)
-      );
-      sendJson(
-        response,
-        200,
-        WorkspaceSnapshotSchema.parse(controller.inspect(repoPath))
-      );
-      return true;
-    }
-    if (url.pathname === "/api/codex") {
-      const { repoPath } = WorkspaceQuerySchema.parse(
-        Object.fromEntries(url.searchParams)
-      );
-      sendJson(
-        response,
-        200,
-        CodexIntegrationSnapshotSchema.parse(
-          await controller.inspectCodex(repoPath)
-        )
-      );
-      return true;
-    }
-    if (url.pathname !== "/api/logs") {
+    const name = url.pathname.slice("/api/".length);
+    if (!url.pathname.startsWith("/api/") || !isQueryName(name)) {
       return false;
     }
-    const { appGroupName, repoPath, worktreeId } = LogsQuerySchema.parse(
-      Object.fromEntries(url.searchParams)
-    );
-    sendJson(
-      response,
-      200,
-      LogsResponseSchema.parse({
-        lines: controller.logs(repoPath, worktreeId, appGroupName),
-      })
-    );
+    if (name === "observation" && !controller.observeRepository) {
+      sendJson(response, 501, {
+        code: "observation-unavailable",
+        error: "Repository observation is unavailable.",
+      });
+    } else if (name === "project-status" && !controller.refreshProjectStatus) {
+      sendJson(response, 501, {
+        code: "project-status-unavailable",
+        error: "Project status is unavailable",
+      });
+    } else {
+      sendJson(response, 200, await handlers[name](url.searchParams));
+    }
     return true;
   };
 
@@ -360,10 +293,14 @@ export const createBranchBaseServer = async (
       });
       return;
     }
-    const action = remoteRequest.parse(await readJson(request));
+    const action = operations.remote.input.parse(await readJson(request));
     response.setHeader("cache-control", "no-store");
-    if (action.action !== "attach") {
-      sendJson(response, 200, await controller.remotes.execute(action));
+    if (action.action !== operations.remote.stream) {
+      sendJson(
+        response,
+        200,
+        operations.remote.result.parse(await controller.remotes.execute(action))
+      );
       return;
     }
     if (response.destroyed) {
@@ -378,6 +315,7 @@ export const createBranchBaseServer = async (
     });
     response.writeHead(200, {
       "content-type": "application/octet-stream",
+      "x-branchbase-terminal": terminal.terminalId,
       "x-content-type-options": "nosniff",
     });
     response.flushHeaders();

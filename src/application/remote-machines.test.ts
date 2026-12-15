@@ -358,3 +358,97 @@ test("concurrent tabs share one Claude inspection and retry after a failure", as
     cleanup();
   }
 });
+
+test("live terminal IDs are scoped to one attachment and do not disclose the control channel", async () => {
+  const { service, events, cleanup } = fixture();
+  try {
+    const saved = await service.execute({ action: "save", settings });
+    const [{ id }] = saved.machines;
+    const attach: TerminalRequest = {
+      action: "attach",
+      channel,
+      cols: 80,
+      id,
+      rows: 24,
+      target: { session: "$0" },
+    };
+    expect(() =>
+      service.attach({ ...attach, target: { repoPath: "/repo" } }, () => {})
+    ).toThrow("unavailable");
+    expect(() => service.attach({ ...attach, id: "local" }, () => {})).toThrow(
+      "registered"
+    );
+    const first = service.attach(attach, () => {});
+    const next = service.attach(
+      { ...attach, channel: "a".repeat(32) },
+      () => {}
+    );
+    const view = await service.execute({ action: "list" });
+    expect(first.terminalId).not.toBe(next.terminalId);
+    expect(view.terminals).toHaveLength(2);
+    expect(JSON.stringify(view.terminals)).not.toContain(channel);
+    const send = {
+      action: "send-line",
+      line: "printf 'hello'",
+      terminalId: first.terminalId,
+    } as const;
+    for (const line of ["", "a\rb", "a\nb", "\u001B", "a".repeat(4097)]) {
+      expect(remoteRequest.safeParse({ ...send, line }).success).toBe(false);
+    }
+    await service.execute(send);
+    await service.execute({ action: "detach", channel });
+    await expect(service.execute(send)).rejects.toThrow("unavailable");
+    expect(events.filter((item) => item.includes("hello"))).toEqual([
+      "printf 'hello'\r",
+    ]);
+  } finally {
+    cleanup();
+  }
+});
+
+test("local shell uses only the resolved checkout and exits with the connection", async () => {
+  const { dir, transport, cleanup } = fixture();
+  const service = new RemoteMachines(
+    dir,
+    transport,
+    undefined,
+    undefined,
+    (repo, id) => {
+      if (repo !== "/registered" || id !== "known") {
+        throw new Error("Unknown worktree");
+      }
+      return dir;
+    }
+  );
+  const attach: TerminalRequest = {
+    action: "attach",
+    channel,
+    cols: 80,
+    id: "local",
+    rows: 24,
+    target: { repoPath: "/registered", worktreeId: "known" },
+  };
+  try {
+    expect(() =>
+      service.attach(
+        { ...attach, target: { repoPath: "/elsewhere" } },
+        () => {}
+      )
+    ).toThrow("Unknown worktree");
+    const ready = Promise.withResolvers<null>();
+    const terminal = service.attach(attach, () => ready.resolve(null));
+    await ready.promise;
+    await service.execute({
+      action: "send-line",
+      line: "printf 'hello ✓' > output && exit",
+      terminalId: terminal.terminalId,
+    });
+    await terminal.exited;
+    expect(readFileSync(path.join(dir, "output"), "utf-8")).toBe("hello ✓");
+    const view = await service.execute({ action: "list" });
+    expect(view.terminals).toEqual([]);
+  } finally {
+    service.close();
+    cleanup();
+  }
+});

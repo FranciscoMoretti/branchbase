@@ -4,51 +4,54 @@ import type {
   BranchBaseCommandName,
   BranchBaseCommandInput,
 } from "../../application/command-contract";
-import {
-  ActivityResponseSchema,
-  ProjectsResponseSchema,
-} from "../../project/catalog-contract";
-import {
-  FoldersResponseSchema,
-  ObservationSchema,
-} from "../../project/discovery-contract";
-import { getJson, runCommand } from "../api";
+import { sdk, runCommand } from "../api";
 import { invalidateCommandQueries } from "../command-invalidation";
 
 export const useObservation = (repoPath: string) =>
   useQuery({
     enabled: Boolean(repoPath),
-    queryFn: async () =>
-      ObservationSchema.parse(
-        await getJson(`/api/observation?${new URLSearchParams({ repoPath })}`)
-      ),
+    queryFn: () => sdk.query("observation", { repoPath }),
     queryKey: ["observation", repoPath],
     refetchInterval: 5000,
   });
 export const useDevelopmentFolders = () =>
   useQuery({
-    queryFn: async () =>
-      FoldersResponseSchema.parse(await getJson("/api/development-folders"))
-        .folders,
+    queryFn: async () => {
+      const { folders } = await sdk.query("development-folders", {});
+      return folders;
+    },
     queryKey: ["development-folders"],
     refetchInterval: 30_000,
   });
 export const useProjects = (poll = true) =>
   useQuery({
-    queryFn: async () =>
-      ProjectsResponseSchema.parse(await getJson("/api/projects")).projects,
+    queryFn: async () => {
+      const { projects } = await sdk.query("projects", { disk: "skip" });
+      return projects;
+    },
     queryKey: ["projects"],
     refetchInterval: poll ? 5000 : false,
+  });
+export const useLastActivity = (
+  repoPath: string | undefined,
+  enabled: boolean
+) =>
+  useQuery({
+    enabled,
+    queryFn: () => sdk.query("last-activity", { mode: "quick", repoPath }),
+    queryKey: ["activity", repoPath ?? "all", "latest"],
+    refetchInterval: (query) => (query.state.data?.pending ? 1000 : 5000),
   });
 export const useActivity = (repoPath?: string, enabled = true) =>
   useQuery({
     enabled,
-    queryFn: async () =>
-      ActivityResponseSchema.parse(
-        await getJson(
-          `/api/activity?${new URLSearchParams(repoPath ? { repoPath } : {})}`
-        )
-      ).events,
+    queryFn: async () => {
+      const { events } = await sdk.query(
+        "activity",
+        repoPath ? { repoPath } : {}
+      );
+      return events;
+    },
     queryKey: ["activity", repoPath ?? "all"],
     refetchInterval: 5000,
   });

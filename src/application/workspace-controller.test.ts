@@ -23,6 +23,7 @@ import { FileBranchBaseStateStore } from "../app-group/assignments";
 import { loadBranchBaseConfig } from "../configuration/branchbase-config";
 import { commandWorkingDirectory } from "../configuration/command-directory";
 import { trustRepository as saveRepositoryTrust } from "../configuration/repository-trust";
+import { WorktreeDiskUsageCache } from "../project/worktree-disk-usage";
 import {
   appGroupCanRestart,
   appsCanRestart,
@@ -495,4 +496,34 @@ describe("controller command contract", () => {
       rmSync(sandbox, { force: true, recursive: true });
     }
   });
+});
+
+it("listing projects can skip all disk work and explicit requests reuse the result", async () => {
+  const sandbox = realpathSync(
+    mkdtempSync(pathModule.join(tmpdir(), "branchbase-disk-"))
+  );
+  const root = pathModule.join(sandbox, "repo");
+  const controller = new WorkspaceController(undefined, {
+    processes: new ProcessSupervisor(pathModule.join(sandbox, "control")),
+    routing: fakeRoutingEngine(),
+    state: new FileBranchBaseStateStore(pathModule.join(sandbox, "state.json")),
+  });
+  const scans = spyOn(WorktreeDiskUsageCache.prototype, "read");
+  try {
+    expect(spawnSync("git", ["init", "-q", root]).status).toBe(0);
+    controller.saveProject(root);
+    const [summary] = await controller.projects({ measureDisk: false });
+    expect(summary.path).toBe(root);
+    expect(summary.disk).toBeUndefined();
+    expect(scans).not.toHaveBeenCalled();
+    const disk = await controller.projectDisk(root);
+    expect(disk.state).toBe("ready");
+    expect(scans).toHaveBeenCalledTimes(1);
+    const [measured] = await controller.projects();
+    expect(measured.disk).toEqual(disk);
+  } finally {
+    scans.mockRestore();
+    await controller.close();
+    rmSync(sandbox, { force: true, recursive: true });
+  }
 });

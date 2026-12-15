@@ -178,6 +178,11 @@ const RESULT_SCHEMAS = {
   "update-repository-config": CommandReceiptSchema,
 } as const;
 
+export const commandContracts = {
+  input: INPUT_SCHEMAS,
+  result: RESULT_SCHEMAS,
+} as const;
+
 export type BranchBaseCommandName = keyof typeof INPUT_SCHEMAS;
 export type BranchBaseCommandInput<Name extends BranchBaseCommandName> =
   z.infer<(typeof INPUT_SCHEMAS)[Name]>;
@@ -186,7 +191,7 @@ export type BranchBaseCommandResult<Name extends BranchBaseCommandName> =
 
 export const isBranchBaseCommandName = (
   value: string
-): value is BranchBaseCommandName => value in INPUT_SCHEMAS;
+): value is BranchBaseCommandName => Object.hasOwn(INPUT_SCHEMAS, value);
 
 export const parseCommandInput = <Name extends BranchBaseCommandName>(
   name: Name,

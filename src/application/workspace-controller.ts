@@ -3,6 +3,8 @@ import pathModule from "node:path";
 
 import {
   git,
+  discoverProjectWorktrees,
+  catalogWorktrees,
   resolveWorktrees,
   readOnlyWorktreePath,
   projectAliasPaths,
@@ -13,6 +15,7 @@ import {
   ProcessSupervisor,
   setupProcessId,
 } from "../adapters/host/process-supervisor";
+import { DiskUsageHistory } from "../adapters/persistence/disk-usage";
 import { PortlessRoutingEngine } from "../adapters/routing/portless";
 import type { LocalRoutingEngine } from "../adapters/routing/portless";
 import { FileBranchBaseStateStore } from "../app-group/assignments";
@@ -87,6 +90,7 @@ import { stopAllApps } from "./commands/stop-all-apps";
 import { stopApps } from "./commands/stop-apps";
 import { trustRepository } from "./commands/trust-repository";
 import { updateRepositoryConfig } from "./commands/update-repository-config";
+import { LastActivityReader } from "./last-activity";
 import { reconcileProject } from "./reconciliation";
 import { RemoteMachines } from "./remote-machines";
 
@@ -301,10 +305,9 @@ export interface CodexHookResult {
 
 export class WorkspaceController {
   readonly remotes: RemoteMachines;
-  private readonly diskUsage = new WorktreeDiskUsageCache(
-    measureDirectoryDiskUsage
-  );
+  private readonly diskUsage: WorktreeDiskUsageCache;
   private readonly product: ProductStore;
+  private readonly activityReader: LastActivityReader;
   private readonly appGroups: AppGroupRuntime;
   private readonly codexAdapter: CodexIntegrationAdapter;
   private readonly codexActivity: CodexHookActivityStore;
@@ -337,12 +340,64 @@ export class WorkspaceController {
     this.remotes = new RemoteMachines(
       pathModule.dirname(this.state.path),
       undefined,
-      this.routing
+      this.routing,
+      undefined,
+      (repoPath, worktreeId) => this.terminalDirectory(repoPath, worktreeId)
+    );
+    this.diskUsage = new WorktreeDiskUsageCache(
+      measureDirectoryDiskUsage,
+      new DiskUsageHistory(pathModule.dirname(this.state.path))
     );
     this.product = new ProductStore(pathModule.dirname(this.state.path));
+    this.activityReader = new LastActivityReader({
+      claude: async () => {
+        const result = await this.remotes.execute({ action: "agents" });
+        return result.agents ?? [];
+      },
+      codex: async (targets) => {
+        const snapshot = await this.codexAdapter.loadAssociatedTasks(targets);
+        const enabled = new Map<string, boolean>();
+        return this.codexActivity.applyToSnapshot(
+          snapshot,
+          new Date(),
+          (path) => {
+            const value = enabled.get(path) ?? codexEnabledWorktree(path);
+            enabled.set(path, value);
+            return value;
+          }
+        );
+      },
+      events: (path) => {
+        const events = this.product.events(path);
+        if (path) {
+          return events;
+        }
+        const saved = new Set(
+          this.product.projects().map((project) => project.path)
+        );
+        return events.filter((event) => saved.has(event.repoPath));
+      },
+      targets: async (path) => {
+        if (path) {
+          const trees = discoverProjectWorktrees(path);
+          return trees.map((tree) => ({ ...tree, repoPath: trees[0].path }));
+        }
+        const discover = await this.discoverCatalog();
+        return this.product.projects().flatMap((project) => {
+          try {
+            return discover(project.path).map((tree) => ({
+              ...tree,
+              repoPath: project.path,
+            }));
+          } catch {
+            return [];
+          }
+        });
+      },
+    });
     this.discovery = new ProjectDiscovery(
       this.product,
-      (path) => resolveWorktrees(git(path, ["rev-parse", "--show-toplevel"])),
+      discoverProjectWorktrees,
       (path) => git(path, ["rev-parse", "--show-toplevel"]),
       () => this.processes.listManagedProcesses().map((process) => process.pid)
     );
@@ -353,7 +408,24 @@ export class WorkspaceController {
     );
   }
 
+  private terminalDirectory(repoPath: string, worktreeId?: string) {
+    const root = realpathSync(repoPath);
+    const project = this.product.projects().find((item) => item.path === root);
+    if (!project) {
+      throw new Error("Choose a registered repository in BranchBase.");
+    }
+    const tree = resolveWorktrees(project.path).find((item) =>
+      worktreeId ? item.id === worktreeId : item.path === root
+    );
+    if (!tree) {
+      throw new Error("Worktree unavailable. Refresh the repository.");
+    }
+    return tree.path;
+  }
+
   close(): Promise<void> {
+    this.closed = true;
+    this.activityReader.close();
     this.remotes.close();
     this.diskUsage.close();
     return this.codexAdapter.close();
@@ -567,12 +639,17 @@ export class WorkspaceController {
   }
 
   inspect(repoPath: string): WorkspaceSnapshot {
-    reconcileProject(repoPath, this.state, this.appGroups);
-    const snapshot = readConfiguredStatus(repoPath, {
-      appGroups: this.appGroups,
-      processes: this.processes,
-      state: this.state,
-    });
+    const worktrees = discoverProjectWorktrees(repoPath);
+    reconcileProject(worktrees, this.state, this.appGroups);
+    const snapshot = readConfiguredStatus(
+      repoPath,
+      {
+        appGroups: this.appGroups,
+        processes: this.processes,
+        state: this.state,
+      },
+      worktrees
+    );
     this.product.observe(snapshot);
     snapshot.disk = this.populateWorktreeDiskUsage(snapshot.worktrees);
     this.populateResourceProfiles(snapshot);
@@ -775,28 +852,49 @@ export class WorkspaceController {
     );
   }
 
+  async projectDisk(repoPath: string) {
+    const worktrees = resolveWorktrees(repoPath);
+    if (!worktrees.length) {
+      throw new Error("No Git worktrees found");
+    }
+    const usage = await this.diskUsage.readMany(
+      worktrees.map(({ path }) => path)
+    );
+    return aggregateDiskUsage(usage);
+  }
+
   projectStatus(
     repoPath: string,
-    options: { freshObservation?: boolean } = {}
+    options: { freshObservation?: boolean; measureDisk?: boolean } = {},
+    worktrees = discoverProjectWorktrees(repoPath)
   ): ProjectStatus {
-    const status = readProjectStatus(repoPath, {
-      appGroups: this.appGroups,
-      observe: (path) =>
-        this.discovery.observe(path, { fresh: options.freshObservation }),
-      processes: this.processes,
-      state: this.state,
-    });
-    status.disk = this.populateWorktreeDiskUsage(status.worktrees);
-    const disks = new Map(
-      status.worktrees.map((worktree) => [worktree.id, worktree.disk])
+    const status = readProjectStatus(
+      repoPath,
+      {
+        appGroups: this.appGroups,
+        observe: (path) =>
+          this.discovery.observe(
+            path,
+            { fresh: options.freshObservation },
+            worktrees
+          ),
+        processes: this.processes,
+        state: this.state,
+      },
+      worktrees
     );
-    for (const worktrees of [
-      status.worktrees,
-      status.workspace?.worktrees ?? [],
-      status.observation?.worktrees ?? [],
-    ]) {
-      for (const worktree of worktrees) {
-        worktree.disk = disks.get(worktree.id);
+    if (options.measureDisk !== false) {
+      status.disk = this.populateWorktreeDiskUsage(status.worktrees);
+      const disks = new Map(
+        status.worktrees.map((worktree) => [worktree.id, worktree.disk])
+      );
+      for (const related of [
+        status.workspace?.worktrees ?? [],
+        status.observation?.worktrees ?? [],
+      ]) {
+        for (const worktree of related) {
+          worktree.disk = disks.get(worktree.id);
+        }
       }
     }
     if (status.workspace) {
@@ -816,14 +914,27 @@ export class WorkspaceController {
     return status;
   }
 
-  refreshProjectStatus(repoPath: string): ProjectStatus {
+  refreshProjectStatus(
+    repoPath: string,
+    options: { measureDisk?: boolean } = {}
+  ): ProjectStatus {
+    const status = this.collectProjectStatus(repoPath, options);
+    this.product.observeMany([status]);
+    return status;
+  }
+
+  private collectProjectStatus(
+    repoPath: string,
+    options: { measureDisk?: boolean },
+    worktrees = discoverProjectWorktrees(repoPath)
+  ): ProjectStatus {
     let reconciliationError: unknown;
     try {
-      reconcileProject(repoPath, this.state, this.appGroups);
+      reconcileProject(worktrees, this.state, this.appGroups);
     } catch (error) {
       reconciliationError = error;
     }
-    const status = this.projectStatus(repoPath);
+    const status = this.projectStatus(repoPath, options, worktrees);
     if (reconciliationError && status.configuration.state === "ready") {
       status.issues.push({
         area: "runtime",
@@ -833,12 +944,6 @@ export class WorkspaceController {
             ? reconciliationError.message
             : String(reconciliationError),
       });
-    }
-    if (status.workspace) {
-      this.product.observe(status.workspace);
-    }
-    if (status.observation && !status.observation.warning) {
-      this.product.observeDetected(status.observation);
     }
     return status;
   }
@@ -879,12 +984,39 @@ export class WorkspaceController {
     }
     return observation;
   }
-  projects(): ProjectOverview[] {
-    this.discovery.scan();
-    return this.product.projects().map((project) => {
+  private closed = false;
+  private catalogDiscovery?: ReturnType<typeof catalogWorktrees>;
+
+  private async discoverCatalog() {
+    this.catalogDiscovery ??= catalogWorktrees(
+      this.product.projects().map((project) => project.path)
+    );
+    const pending = this.catalogDiscovery;
+    try {
+      return await pending;
+    } finally {
+      if (this.catalogDiscovery === pending) {
+        this.catalogDiscovery = undefined;
+      }
+    }
+  }
+  async projects(
+    options: { measureDisk?: boolean } = {}
+  ): Promise<ProjectOverview[]> {
+    // Share in-flight reads across dashboards. Operations and the next poll always read Git afresh.
+    const discover = await this.discoverCatalog();
+    if (this.closed) {
+      throw new Error("BranchBase is shutting down.");
+    }
+    this.discovery.scan(false, discover);
+    const projects = this.product.projects().map((project) => {
       let observation: Observation | null = null;
       try {
-        const status = this.refreshProjectStatus(project.path);
+        const status = this.collectProjectStatus(
+          project.path,
+          options,
+          discover(project.path)
+        );
         ({ observation } = status);
         return {
           ...project,
@@ -902,6 +1034,12 @@ export class WorkspaceController {
         };
       }
     });
+    this.product.observeMany(projects);
+    return projects;
+  }
+
+  lastActivity(repoPath?: string, mode?: "quick" | "wait") {
+    return this.activityReader.read(repoPath, mode);
   }
 
   activity(repoPath?: string) {

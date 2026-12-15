@@ -1,8 +1,7 @@
 import { expect, test } from "bun:test";
 
-import type { ActivityEvent } from "../../project/catalog-contract";
 import type { AppGroupSnapshot } from "../../project/worktree-status-contract";
-import { diskSummary, lastActivity, worktreeUsage } from "./inventory-metrics";
+import { diskSummary, worktreeUsage } from "./inventory-metrics";
 import { worktree } from "./test-fixtures";
 
 const sample = { cpuPercent: 2.5, memoryBytes: 1024, processCount: 1 };
@@ -70,20 +69,4 @@ test("disk totals preserve zero byte readings and flag incomplete or missing sca
       {},
     ])
   ).toEqual({ bytes: 200, incomplete: true, measured: 2 });
-});
-test("activity is scoped by repository and keyed by worktree ID even for unordered events", () => {
-  const event: ActivityEvent = {
-    at: "2026-09-01T00:00:00Z",
-    groupId: "app",
-    id: "a",
-    kind: "runtime",
-    message: "Stopped",
-    repoPath: "/one",
-    severity: "info",
-    worktreeId: "main",
-  };
-  const newer = { ...event, at: "2026-09-02T00:00:00Z", repoPath: "/two" };
-  const events = [newer, event, { ...event, at: "2026-08-01T00:00:00Z" }];
-  expect(lastActivity(events, "/one").get("main")).toBe(Date.parse(event.at));
-  expect(lastActivity(events).get("/two")).toBe(Date.parse(newer.at));
 });

@@ -5,6 +5,7 @@ import "@xterm/xterm/css/xterm.css";
 import { useEffect, useState } from "react";
 
 import type { TerminalRequest } from "../../project/remote-contract";
+import { sdk } from "../api";
 import { Button } from "../components/ui/button";
 import {
   Dialog,
@@ -12,7 +13,7 @@ import {
   DialogDescription,
   DialogTitle,
 } from "../components/ui/dialog";
-import { remoteCall } from "./remote-api";
+import { CopyButton } from "./primitives";
 
 export interface ConsoleTarget {
   id: string;
@@ -20,14 +21,6 @@ export interface ConsoleTarget {
   label: string;
   target: TerminalRequest["target"];
 }
-
-const detach = async (channel: string) => {
-  try {
-    await remoteCall({ action: "detach", channel });
-  } catch {
-    /* The remote process may already have exited. */
-  }
-};
 
 const RemoteTerminal = ({
   selection,
@@ -37,16 +30,14 @@ const RemoteTerminal = ({
   close: () => void;
 }) => {
   const [container, setContainer] = useState<HTMLDivElement | null>(null);
+  const local = selection.id === "local";
+  const [terminalId, setTerminalId] = useState("");
   const [attempt, setAttempt] = useState(0);
   const [status, setStatus] = useState("Connecting…");
   useEffect(() => {
     if (!container) {
       return;
     }
-    const channel = Array.from(
-      crypto.getRandomValues(new Uint8Array(16)),
-      (n) => n.toString(16).padStart(2, "0")
-    ).join("");
     const controller = new AbortController();
     const { signal } = controller;
     const term = new Terminal({
@@ -77,69 +68,31 @@ const RemoteTerminal = ({
     observer.observe(container);
     fitSize();
 
-    let attached = false;
-    let heartbeat: ReturnType<typeof setInterval> | undefined;
     const run = async () => {
-      let queue = Promise.resolve();
-      const send = (
-        body:
-          | { action: "heartbeat" }
-          | { action: "input"; data: string }
-          | { action: "resize"; cols: number; rows: number }
-      ) => {
-        const previous = queue;
-        queue = (async () => {
-          try {
-            await previous;
-            if (!signal.aborted) {
-              const response = await remoteCall({ ...body, channel }, signal);
-              await response.text();
-            }
-          } catch {
-            if (!signal.aborted) {
-              setStatus("Connection lost");
-              controller.abort();
-            }
-          }
-        })();
-      };
       try {
         const { cols, rows } = term;
-        const response = await remoteCall(
-          {
-            action: "attach",
-            channel,
-            cols,
-            id: selection.id,
-            rows,
-            target: selection.target,
-          },
+        const session = await sdk.terminal(
+          { cols, id: selection.id, rows, target: selection.target },
           signal
         );
-        if (!response.body || signal.aborted) {
+        if (signal.aborted) {
           return;
         }
         if (attempt > 0) {
           setStatus("Reconnecting…");
         }
-        attached = true;
-        heartbeat = setInterval(() => send({ action: "heartbeat" }), 45_000);
-        const reader = response.body.getReader();
-        const resize = () =>
-          send({ action: "resize", cols: term.cols, rows: term.rows });
+        setTerminalId(session.terminalId);
+        const resize = () => session.resize(term.cols, term.rows);
         term.onResize(resize);
         if (cols !== term.cols || rows !== term.rows) {
           resize();
         }
         term.onData((data) => {
-          const chars = [...data];
-          for (let i = 0; i < chars.length; i += 4096) {
-            send({ action: "input", data: chars.slice(i, i + 4096).join("") });
-          }
+          void session.write(data);
         });
         while (!signal.aborted) {
           // oxlint-disable-next-line no-await-in-loop -- Preserve byte order on the interactive stream.
-          const chunk = await reader.read();
+          const chunk = await session.read();
           if (chunk.done) {
             break;
           }
@@ -158,7 +111,7 @@ const RemoteTerminal = ({
           setStatus(error instanceof Error ? error.message : "Connection lost");
         }
       }
-      clearInterval(heartbeat);
+
       if (!signal.aborted) {
         term.options.disableStdin = true;
         controller.abort();
@@ -166,12 +119,9 @@ const RemoteTerminal = ({
     };
     void run();
     return () => {
-      if (attached && !signal.aborted) {
-        void detach(channel);
-      }
       controller.abort();
       cancelAnimationFrame(frame);
-      clearInterval(heartbeat);
+
       observer.disconnect();
       term.dispose();
     };
@@ -201,8 +151,14 @@ const RemoteTerminal = ({
         </div>
         <div className="flex flex-wrap items-center gap-3">
           <DialogDescription aria-live="polite" className="mr-auto">
-            {status}
+            {status === "Connected" ? "Type here and press Enter" : status}
           </DialogDescription>
+          {status === "Connected" && terminalId && (
+            <span className="text-muted-foreground flex items-center gap-1 font-mono text-xs">
+              {terminalId}
+              <CopyButton label="Copy terminal ID" value={terminalId} />
+            </span>
+          )}
           {!["Connected", "Connecting…", "Reconnecting…"].includes(status) && (
             <Button
               variant="outline"
@@ -211,11 +167,11 @@ const RemoteTerminal = ({
                 setAttempt((n) => n + 1);
               }}
             >
-              Reconnect
+              {local ? "New shell" : "Reconnect"}
             </Button>
           )}
           <Button variant="outline" onClick={close}>
-            Detach
+            {local ? "Close shell" : "Detach"}
           </Button>
         </div>
       </DialogContent>
