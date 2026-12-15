@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 
 import { inspectClaudeAgents } from "../adapters/host/claude-agents";
+import { openWorktreeShell } from "../adapters/host/interactive-terminal";
 import { sshTransport } from "../adapters/host/remote-ssh";
 import type {
   RemoteTerminal,
@@ -13,6 +14,7 @@ import type { LocalRoutingEngine } from "../adapters/routing/portless";
 import { remoteMachine } from "../project/remote-contract";
 import type {
   ClaudeSession,
+  LiveTerminal,
   RemoteMachine,
   RemoteRequest,
   RemoteResult,
@@ -44,7 +46,7 @@ const allowedTarget = (
         : a.pane === target.pane
     );
   }
-  if (!live.snapshot.tmux) {
+  if ("repoPath" in target || !live.snapshot.tmux) {
     return false;
   }
   return "session" in target
@@ -71,20 +73,27 @@ export class RemoteMachines {
     {
       id: string;
       terminal: RemoteTerminal;
+      info: LiveTerminal;
       lease: ReturnType<typeof setTimeout>;
     }
   >();
   private readonly pending = new Map<string, symbol>();
   private closed = false;
   private readonly routing?: LocalRoutingEngine;
+  private readonly directoryFor?: (
+    repoPath: string,
+    worktreeId?: string
+  ) => string;
   private readonly local: AgentSource = {};
   private readonly inspectAgents: typeof inspectClaudeAgents;
   constructor(
     directory: string,
     transport: RemoteTransport = sshTransport,
     routing?: LocalRoutingEngine,
-    inspectAgents = inspectClaudeAgents
+    inspectAgents = inspectClaudeAgents,
+    directoryFor?: (repoPath: string, worktreeId?: string) => string
   ) {
+    this.directoryFor = directoryFor;
     this.inspectAgents = inspectAgents;
     this.routing = routing;
     this.file = path.join(directory, "machines.json");
@@ -116,6 +125,7 @@ export class RemoteMachines {
         };
       }),
       selected,
+      terminals: Array.from(this.channels.values(), (entry) => entry.info),
       url,
     };
   }
@@ -141,6 +151,7 @@ export class RemoteMachines {
   close() {
     this.closed = true;
     this.pending.clear();
+    void this.disconnect("local");
     for (const id of this.connections.keys()) {
       void this.disconnect(id);
     }
@@ -268,22 +279,40 @@ export class RemoteMachines {
   }
   attach(request: TerminalRequest, output: (data: Uint8Array) => void) {
     const { id, target, channel } = request;
-    const live = this.connections.get(id);
-    if (!live || !allowedTarget(live, target)) {
-      throw new Error("Session or worktree unavailable. Refresh the machine.");
-    }
-    if (this.channels.has(channel) || this.channels.size >= 16) {
+    if (this.closed || this.channels.has(channel) || this.channels.size >= 16) {
       throw new Error("Cannot open another terminal");
     }
-    const terminal = this.transport.attach(
-      this.machine(id).host,
-      request,
-      output
-    );
+    const terminalId = randomUUID().replaceAll("-", "").slice(0, 12);
+    let terminal: RemoteTerminal;
+    let host: string;
+    let displayTarget = target;
+    if (id === "local") {
+      if (!this.directoryFor || !("repoPath" in target)) {
+        throw new Error("Choose a registered local worktree.");
+      }
+      const cwd = this.directoryFor(target.repoPath, target.worktreeId);
+      host = "This Mac";
+      displayTarget = { path: cwd };
+      terminal = openWorktreeShell(cwd, request, output);
+    } else {
+      const live = this.connections.get(id);
+      if (!live || !allowedTarget(live, target)) {
+        throw new Error(
+          "Session or worktree unavailable. Refresh the machine."
+        );
+      }
+      ({ host } = this.machine(id));
+      terminal = this.transport.attach(host, request, output);
+    }
     // A lost browser connection may leave a quiet response stream open.
     const lease = setTimeout(() => terminal.close(), 180_000);
     lease.unref();
-    this.channels.set(channel, { id, lease, terminal });
+    this.channels.set(channel, {
+      id,
+      info: { host, target: displayTarget, terminalId },
+      lease,
+      terminal,
+    });
     const forget = () => {
       clearTimeout(lease);
       if (this.channels.get(channel)?.terminal === terminal) {
@@ -291,7 +320,7 @@ export class RemoteMachines {
       }
     };
     void onExit(terminal, forget);
-    return terminal;
+    return { ...terminal, terminalId };
   }
   // Tabs polling the same machine share a single in-flight CLI call.
   private async inspectOnce(source: AgentSource, host?: string) {
@@ -349,6 +378,18 @@ export class RemoteMachines {
     }
     if ("channel" in request) {
       this.control(request);
+      return { machines: [] };
+    }
+    if (request.action === "send-line") {
+      const matches = [...this.channels.values()].filter(
+        ({ info }) => info.terminalId === request.terminalId
+      );
+      if (matches.length !== 1) {
+        throw new Error(
+          "Terminal unavailable. Run terminal list to find an open terminal."
+        );
+      }
+      matches[0].terminal.write(`${request.line}\r`);
       return { machines: [] };
     }
     if (request.action === "agents") {

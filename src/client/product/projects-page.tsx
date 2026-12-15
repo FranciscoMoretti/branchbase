@@ -51,6 +51,7 @@ import {
   selectProjects,
 } from "./project-list";
 import type { ProjectFilter } from "./project-list";
+import { useRepositoryDisk } from "./repository-disk";
 import { runtimeCounts } from "./runtime-counts";
 import { needsConfiguration, worktreeNeedsAttention } from "./runtime-summary";
 
@@ -107,6 +108,10 @@ const projectAttention = (project: ProjectOverview) => {
 };
 const treeLabel = (count?: number) => (count === 1 ? "worktree" : "worktrees");
 type ProjectDialogKind = "pins" | "remove" | "details";
+const diskWorktrees = (project: ProjectOverview) =>
+  (project.workspace?.worktrees ?? project.observation?.worktrees)?.map(
+    ({ path }) => path
+  );
 const projectRow = (
   project: ProjectOverview,
   open: (dialog: ProjectDialogKind) => void
@@ -155,7 +160,7 @@ const projectRow = (
         </DropdownMenu>
       </div>
     ),
-    disk: projectDiskUsage(project),
+    diskWorktrees: diskWorktrees(project),
     id: project.path,
     links: (
       <div className="product-project-summary">
@@ -260,6 +265,11 @@ const ProjectDialog = ({
   close: () => void;
 }) => {
   const { workspace } = project;
+  const [size] = useRepositoryDisk(
+    dialog === "details"
+      ? [{ diskWorktrees: diskWorktrees(project), path: project.path }]
+      : []
+  );
   const pins = useCommand("save-project");
   const remove = useCommand("remove-project");
   return (
@@ -297,7 +307,10 @@ const ProjectDialog = ({
         {dialog === "details" && (
           <div className="product-settings-panel">
             <div className="product-actions">
-              <DiskUsageMetric usage={projectDiskUsage(project)} aggregate />
+              <DiskUsageMetric
+                usage={size ?? projectDiskUsage(project)}
+                aggregate
+              />
               <ResourceUsage usage={projectResources(project)} />
             </div>
             <div className="product-setting-row">

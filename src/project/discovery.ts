@@ -83,16 +83,16 @@ export class ProjectDiscovery {
       }),
     }));
   }
-  scan(force = false) {
+  scan(force = false, discover = this.worktrees) {
     if (!force && Date.now() - this.scannedAt < 30_000) {
       return;
     }
     this.scannedAt = Date.now();
     for (const folder of this.store.folders()) {
-      this.scanFolder(folder.path);
+      this.scanFolder(folder.path, discover);
     }
   }
-  private scanFolder(path: string) {
+  private scanFolder(path: string, discover: (path: string) => Worktree[]) {
     let warning: string | null = null;
     const roots = new Set<string>();
     try {
@@ -105,7 +105,7 @@ export class ProjectDiscovery {
       }
       for (const candidate of repositories.slice(0, 100)) {
         try {
-          const root = this.worktrees(candidate)[0]?.path;
+          const root = discover(candidate)[0]?.path;
           if (root) {
             roots.add(root);
           }
@@ -156,8 +156,11 @@ export class ProjectDiscovery {
     this.cwdRoots.set(cwd, { at: Date.now(), root });
     return root;
   }
-  observe(path: string, options: { fresh?: boolean } = {}): Observation {
-    const worktrees = this.worktrees(path);
+  observe(
+    path: string,
+    options: { fresh?: boolean } = {},
+    worktrees = this.worktrees(path)
+  ): Observation {
     const repoPath = worktrees[0]?.path;
     if (!repoPath) {
       throw new Error("No Git worktrees found.");

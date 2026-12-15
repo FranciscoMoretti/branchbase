@@ -10,6 +10,7 @@ export interface MachineRow {
   branch: string;
   links: { label: string; url?: string; port: number }[];
   local?: string;
+  localTarget?: { repoPath: string; worktreeId: string };
   remote?: RemoteView;
 }
 
@@ -40,6 +41,7 @@ const localRows = (project: ProjectOverview): MachineRow[] => {
         url,
       })),
       local: hrefFor({ repo: project.path, worktree: tree.id }),
+      localTarget: { repoPath: project.path, worktreeId: tree.id },
       machine: "This Mac",
       path: tree.path,
       repo: project.name,

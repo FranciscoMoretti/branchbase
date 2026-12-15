@@ -27,6 +27,19 @@ export const ActivityEventSchema = z.strictObject({
   worktreeId: z.string().optional(),
   worktreeName: z.string().optional(),
 });
+export const LastActivitySchema = z.object({
+  at: z.iso.datetime({ offset: true }),
+  message: z.string(),
+  repoPath: z.string(),
+  source: z.enum(["branchbase", "commit", "file", "codex", "claude"]),
+  worktreeId: z.string().optional(),
+  worktreeName: z.string().optional(),
+});
+export type LastActivity = z.infer<typeof LastActivitySchema>;
+export const LastActivityResponseSchema = z.object({
+  items: z.array(LastActivitySchema),
+  pending: z.boolean(),
+});
 export const ProjectOverviewSchema = ProjectRecordSchema.extend({
   disk: DiskUsageSchema.optional(),
   error: z.string().nullable(),

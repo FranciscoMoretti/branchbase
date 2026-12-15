@@ -456,3 +456,116 @@ test("worktree table preserves expansion across sorting and refreshed disk measu
   expect(header?.getAttribute("aria-sort")).toBe("ascending");
   client.clear();
 });
+
+test("repository sizes and footer total are opt-in and respect saved Display settings", async () => {
+  const container = mountDom();
+  const client = new QueryClient();
+  const key = "branchbase:columns:Repositories:v1";
+  const disk = {
+    bytes: 1024,
+    error: null,
+    measuredAt: null,
+    state: "ready" as const,
+  };
+  const render = (id: string) =>
+    act(() => {
+      activeRoot?.render(
+        <QueryClientProvider client={client}>
+          <InventoryTable
+            key={id}
+            toolbar={null}
+            empty={null}
+            rows={[
+              {
+                actions: null,
+                disk,
+                id: "/repo",
+                name: "Repo",
+                path: "/repo",
+                status: "Ready",
+                statusCell: "Ready",
+              },
+            ]}
+          />
+        </QueryClientProvider>
+      );
+    });
+  await render("default");
+  expect(container.querySelector('th[data-column="disk"]')).toBeNull();
+  expect(container.textContent).not.toContain("on disk");
+  expect(
+    client.getQueryCache().findAll({ queryKey: ["project-disk"] })
+  ).toHaveLength(0);
+  window.localStorage.setItem(key, JSON.stringify({ disk: true }));
+  client.setQueryData(["project-disk", "/repo", undefined], disk);
+  await render("opt-in");
+  expect(container.querySelector('th[data-column="disk"]')?.textContent).toBe(
+    "Disk usage"
+  );
+  expect(container.textContent).toContain("on disk");
+  window.localStorage.setItem(key, JSON.stringify({ disk: false }));
+  await render("opt-out");
+  expect(container.textContent).not.toContain("on disk");
+  client.clear();
+});
+
+test("Last activity explains the source, sorts by timestamp and leaves unknown rows last", async () => {
+  const container = mountDom();
+  const client = new QueryClient({
+    defaultOptions: { queries: { staleTime: Infinity } },
+  });
+  window.localStorage.setItem(
+    "branchbase:columns:Repositories:v1",
+    JSON.stringify({ activity: true })
+  );
+  client.setQueryData(["activity", "all", "latest"], {
+    items: [
+      {
+        at: "2026-09-02T10:00:00Z",
+        message: "Git commit · 1234abcd",
+        repoPath: "/b",
+        source: "commit",
+        worktreeName: "main",
+      },
+      {
+        at: "2026-09-01T11:00:00Z",
+        message: "File modified · app.ts",
+        repoPath: "/a",
+        source: "file",
+        worktreeName: "feat/test",
+      },
+    ],
+    pending: false,
+  });
+  const rows = ["/a", "/empty", "/b"].map((path) => ({
+    actions: null,
+    id: path,
+    name: path,
+    path,
+    status: "Ready",
+    statusCell: "Ready",
+  }));
+  await act(() => {
+    activeRoot?.render(
+      <QueryClientProvider client={client}>
+        <InventoryTable toolbar={null} empty={null} rows={rows} />
+      </QueryClientProvider>
+    );
+  });
+  const cells = () =>
+    [...container.querySelectorAll('td[data-column="activity"]')].map(
+      (el) =>
+        el.querySelector("button")?.getAttribute("aria-label") ?? el.textContent
+    );
+  expect(cells()[0]).toContain("File modified · app.ts");
+  expect(cells()[0]).toContain("feat/test");
+  await act(() =>
+    container
+      .querySelector('th[data-column="activity"]')
+      ?.querySelector("button")
+      ?.click()
+  );
+  expect(cells()[0]).toContain("Git commit · 1234abcd");
+  expect(cells()[2]).toBe("—");
+  client.clear();
+});

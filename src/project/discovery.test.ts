@@ -108,7 +108,8 @@ test("canonicalizes a selected symlink alias before scanning", async () => {
     expect(workspace.developmentFolders().map((folder) => folder.path)).toEqual(
       [realpathSync(selected)]
     );
-    expect(workspace.projects().map((project) => project.path)).toEqual([
+    const rows = await workspace.projects();
+    expect(rows.map((project) => project.path)).toEqual([
       realpathSync(pathModule.join(selected, "app")),
     ]);
   } finally {
@@ -170,7 +171,7 @@ test("watch folders persist, deduplicate linked worktrees and respect manual rem
   try {
     workspace.addDevelopmentFolder(code);
     workspace.addDevelopmentFolder(linked);
-    expect(workspace.projects()).toHaveLength(1);
+    expect(await workspace.projects()).toHaveLength(1);
     const observation = workspace.observeRepository(linked);
     expect(observation.repoPath).toBe(repo);
     expect(observation.configured).toBe(false);
@@ -178,17 +179,19 @@ test("watch folders persist, deduplicate linked worktrees and respect manual rem
       repo,
       linked,
     ]);
-    expect(workspace.projects()[0]?.error).toBeNull();
+    const [observed] = await workspace.projects();
+    expect(observed?.error).toBeNull();
     expect(existsSync(pathModule.join(repo, ".branchbase.json"))).toBe(false);
     workspace.saveProject(repo, "My project");
     workspace.scanDevelopmentFolders();
-    expect(workspace.projects()[0]?.name).toBe("My project");
+    const [renamed] = await workspace.projects();
+    expect(renamed?.name).toBe("My project");
     workspace.removeProject(repo);
     workspace.scanDevelopmentFolders();
-    expect(workspace.projects()).toEqual([]);
+    expect(await workspace.projects()).toEqual([]);
     workspace.saveProject(repo);
     workspace.removeDevelopmentFolder(code);
-    expect(workspace.projects()).toHaveLength(1);
+    expect(await workspace.projects()).toHaveLength(1);
     expect(
       new ProductStore(pathModule.join(root, "state"))
         .folders()

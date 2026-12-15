@@ -1,6 +1,6 @@
 import pathModule from "node:path";
 
-import { git, resolveWorktrees } from "../adapters/git/project-worktrees";
+import type { ResolvedWorktree } from "../adapters/git/project-worktrees";
 import type { FileBranchBaseStateStore } from "../app-group/assignments";
 import type { AppGroupRuntime } from "../app-group/lifecycle";
 import {
@@ -10,13 +10,10 @@ import {
 
 /** Assign identities explicitly, without allocating ports or executing repository code. */
 export const reconcileProject = (
-  repoPath: string,
+  worktrees: ResolvedWorktree[],
   state: FileBranchBaseStateStore,
   appGroups: AppGroupRuntime
 ): void => {
-  const worktrees = resolveWorktrees(
-    git(repoPath, ["rev-parse", "--show-toplevel"])
-  );
   const root = worktrees[0]?.path;
   if (!root) {
     throw new Error("No Git worktrees were discovered");

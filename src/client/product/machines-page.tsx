@@ -24,6 +24,7 @@ import {
 import { Input } from "../components/ui/input";
 import { Textarea } from "../components/ui/textarea";
 import { MachineDashboard } from "./machine-dashboard";
+import { OpenTerminals } from "./open-terminals";
 import { Blank, PageHeading, CopyButton } from "./primitives";
 import { remoteAction } from "./remote-api";
 import type { ConsoleTarget } from "./remote-terminal";
@@ -456,6 +457,7 @@ const useMachines = () => {
     setId,
     snapshot,
     startForm,
+    terminals: query.data?.terminals ?? [],
   };
 };
 const connectionText = (machine: RemoteView) =>
@@ -470,6 +472,7 @@ const MachinesPage = () => {
     current,
     form,
     machines,
+    terminals,
     open,
     query,
     selected,
@@ -506,6 +509,7 @@ const MachinesPage = () => {
         title="Machines"
         description="Worktrees on this Mac and your connected SSH hosts."
       >
+        <OpenTerminals terminals={terminals} />
         <Button onClick={() => startForm("add")} disabled={busy}>
           <PlusIcon />
           Add machine

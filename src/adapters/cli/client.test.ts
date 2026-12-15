@@ -11,6 +11,18 @@ const runtime = {
 };
 const applicationPath = (url: URL): string =>
   url.pathname.replace(`/api/runtime/${runtime.buildId}`, "/api");
+const statusFixture = {
+  cleanupAppGroups: [],
+  configuration: { error: null, state: "unconfigured" },
+  issues: [],
+  observation: null,
+  repoName: "project",
+  repoPath: "/code/project",
+  retainedCleanupTargets: [],
+  updatedAt: "2026-12-14",
+  workspace: null,
+  worktrees: [],
+};
 const health = () =>
   Response.json({ ok: true, pid: 123, runtime, service: "branchbase" });
 
@@ -43,7 +55,9 @@ test("CLI validates commands before transport and sends the daemon session", asy
     },
     runtime
   );
-  await expect(client.execute("start-apps", {})).rejects.toThrow();
+  await expect(
+    runCli(["execute", "start-apps", "--input", "{}"], client, "/repo")
+  ).rejects.toThrow();
   expect(calls).toEqual([]);
   expect(
     await runCli(
@@ -77,9 +91,7 @@ test("CLI project status uses the same headless status query and defaults to cwd
       }
       expect(applicationPath(url)).toBe("/api/project-status");
       expect(url.searchParams.get("repoPath")).toBe("/code/project");
-      return Promise.resolve(
-        Response.json({ configuration: { state: "unconfigured" } })
-      );
+      return Promise.resolve(Response.json(statusFixture));
     },
     runtime
   );
@@ -88,9 +100,7 @@ test("CLI project status uses the same headless status query and defaults to cwd
     client,
     "/code/project"
   );
-  expect(JSON.parse(output)).toEqual({
-    configuration: { state: "unconfigured" },
-  });
+  expect(JSON.parse(output)).toEqual(statusFixture);
 });
 
 test("CLI never replays a command after an ambiguous connection failure", async () => {
@@ -109,9 +119,9 @@ test("CLI never replays a command after an ambiguous connection failure", async 
     },
     runtime
   );
-  await expect(client.execute("scan-development-folders", {})).rejects.toThrow(
-    "Connection lost"
-  );
+  await expect(
+    client.sdk.execute("scan-development-folders", {})
+  ).rejects.toThrow("Connection lost");
   expect(posts).toBe(1);
 });
 
@@ -131,7 +141,13 @@ test.each([
         }
         expect(url.searchParams.get("repoPath")).toBe(expected);
         paths.push(applicationPath(url));
-        return Promise.resolve(Response.json({ lines: [] }));
+        return Promise.resolve(
+          Response.json(
+            applicationPath(url) === "/api/project-status"
+              ? statusFixture
+              : { lines: [] }
+          )
+        );
       },
       runtime
     );
@@ -193,11 +209,11 @@ test.each([
       },
       runtime
     );
-    await expect(client.query("/api/projects")).rejects.toThrow(
+    await expect(client.sdk.query("projects", {})).rejects.toThrow(
       "bbase daemon stop"
     );
     await expect(
-      client.execute("scan-development-folders", {})
+      client.sdk.execute("scan-development-folders", {})
     ).rejects.toThrow("bbase daemon start");
     expect(calls).toEqual(["/api/health", "/api/health"]);
   }
@@ -221,7 +237,7 @@ test("CLI verifies the recorded PID and rejects a different service", async () =
       ),
     runtime
   );
-  await expect(foreign.query("/api/projects")).rejects.toThrow(
+  await expect(foreign.sdk.query("projects", {})).rejects.toThrow(
     "not a healthy BranchBase daemon"
   );
 });
@@ -243,8 +259,8 @@ test("CLI rechecks identity when a daemon changes between requests", async () =>
     },
     runtime
   );
-  await client.query("/api/projects");
-  await expect(client.query("/api/projects")).rejects.toThrow(
+  await client.sdk.query("projects", {});
+  await expect(client.sdk.query("projects", {})).rejects.toThrow(
     "CLI/daemon build mismatch"
   );
   expect(healthChecks).toBe(2);
@@ -286,8 +302,8 @@ test.each(["query", "command"])(
     );
     const result =
       operation === "query"
-        ? client.query("/api/projects")
-        : client.execute("scan-development-folders", {});
+        ? client.sdk.query("projects", {})
+        : client.sdk.execute("scan-development-folders", {});
     await expect(result).rejects.toThrow("Not found");
     expect(requests).toEqual([
       "/api/health",
@@ -371,5 +387,53 @@ test("exec passes resolved bindings to a real command and releases its reservati
     "/api/health",
     "/api/session",
     "/api/commands/release-command-context",
+  ]);
+});
+
+test("terminal commands share session, origin and runtime checks and do not replay input", async () => {
+  const terminalId = "abcd12345678";
+  const requests: unknown[] = [];
+  const client = new DaemonClient(
+    "http://127.0.0.1:3999",
+    (url, init) => {
+      if (applicationPath(url) === "/api/health") {
+        return Promise.resolve(health());
+      }
+      if (applicationPath(url) === "/api/session") {
+        return Promise.resolve(Response.json({ token: "cli-token" }));
+      }
+      expect(applicationPath(url)).toBe("/api/remote");
+      expect(init?.method).toBe("POST");
+      expect(init?.redirect).toBe("error");
+      const headers = new Headers(init?.headers);
+      expect(headers.get("x-branchbase-token")).toBe("cli-token");
+      expect(headers.get("origin")).toBe(url.origin);
+      expect(headers.get(RUNTIME_HEADER)).toBe(runtime.buildId);
+      const body = JSON.parse(String(init?.body));
+      requests.push(body);
+      if (body.action === "send-line") {
+        return Promise.reject(new Error("Connection lost"));
+      }
+      return Promise.resolve(
+        Response.json({
+          machines: [],
+          terminals: [
+            { host: "This Mac", target: { path: "/repo" }, terminalId },
+          ],
+        })
+      );
+    },
+    runtime
+  );
+  const cli = (...args: string[]) =>
+    runCli(["terminal", ...args], client, "/repo");
+  expect(await cli("list")).toBe(`${terminalId}\tThis Mac\t/repo`);
+  await expect(cli("send", terminalId, "--", "pwd\nexit")).rejects.toThrow();
+  await expect(
+    cli("send", terminalId, "--", "echo 'hello world'")
+  ).rejects.toThrow("Connection lost");
+  expect(requests).toEqual([
+    { action: "list" },
+    { action: "send-line", line: "echo 'hello world'", terminalId },
   ]);
 });

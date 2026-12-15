@@ -116,3 +116,30 @@ test("closing cancels active scans without starting queued scans", async () => {
   expect(signals).toHaveLength(2);
   expect(cache.read("a").state).toBe("unavailable");
 });
+
+test("explicit requests share running scans and return partial results on timeout", async () => {
+  const job = Promise.withResolvers<number>();
+  const started: string[] = [];
+  const cache = new WorktreeDiskUsageCache((path) => {
+    started.push(path);
+    return path === "a" ? Promise.resolve(10) : job.promise;
+  });
+  try {
+    const all = cache.readMany(["a", "b"]);
+    expect(await cache.readMany(["a", "b"], 5)).toMatchObject([
+      { bytes: 10, state: "ready" },
+      { bytes: null, state: "pending" },
+    ]);
+    job.resolve(20);
+    expect(await all).toMatchObject([
+      { bytes: 10, state: "ready" },
+      { bytes: 20, state: "ready" },
+    ]);
+    expect(await cache.readMany(["b"])).toMatchObject([
+      { bytes: 20, state: "ready" },
+    ]);
+    expect(started).toEqual(["a", "b"]);
+  } finally {
+    cache.close();
+  }
+});

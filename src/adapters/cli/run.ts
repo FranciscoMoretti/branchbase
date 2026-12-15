@@ -1,18 +1,26 @@
 import pathModule from "node:path";
 
-import { parseCommandResult } from "../../application/command-contract";
+import {
+  isBranchBaseCommandName,
+  parseCommandInput,
+} from "../../application/command-contract";
 import { runBoundCommand } from "../host/resource-status";
 import type { DaemonClient } from "./client";
+import { machineHelp, runMachines } from "./machines";
+import { routeHelp, runNamed } from "./routes";
+import { runTerminal, TERMINAL_HELP } from "./terminal";
 
 export const CLI_HELP = `BranchBase
 
   branchbase daemon <start|status|stop>
   branchbase dashboard [--repo PATH]
-  branchbase project list
-  branchbase project status [--repo PATH]
   branchbase exec --repo PATH --worktree ID --group ID -- COMMAND [ARGS...]
   branchbase execute COMMAND --input JSON
-  branchbase logs --repo PATH --worktree ID --group ID
+
+Operations
+  branchbase ${[...routeHelp, ...machineHelp].toSorted().join("\n  branchbase ")}
+
+${TERMINAL_HELP}
 
 Use --json for structured output. Commands use the same validation and approval
 rules as the dashboard. Start the daemon before querying or executing commands.`;
@@ -55,22 +63,15 @@ export const runCli = async (
   return JSON.stringify(result, null, 2);
 };
 
-const runCommand = (
+const runCommand = async (
   command: string,
   action: string | undefined,
   args: readonly string[],
   client: DaemonClient,
   cwd: string
-): unknown => {
-  if (command === "project") {
-    if (action === "list") {
-      return client.query("/api/projects");
-    }
-    if (action === "status" || action === "inspect") {
-      return client.query("/api/project-status", {
-        repoPath: pathModule.resolve(cwd, option(args, "--repo") ?? "."),
-      });
-    }
+): Promise<unknown> => {
+  if (command === "terminal") {
+    return runTerminal(args.slice(1), client.sdk, cwd);
   }
   if (command === "exec") {
     const separator = args.indexOf("--");
@@ -87,55 +88,37 @@ const runCommand = (
         "exec requires --worktree ID --group ID -- COMMAND [ARGS...]"
       );
     }
-    return client
-      .execute("resource-command-context", {
-        appGroupName,
-        repoPath: pathModule.resolve(cwd, option(options, "--repo") ?? "."),
-        worktreeId,
+    const context = await client.sdk.execute("resource-command-context", {
+      appGroupName,
+      repoPath: pathModule.resolve(cwd, option(options, "--repo") ?? "."),
+      worktreeId,
+    });
+    await runBoundCommand(args.slice(separator + 1), context, () =>
+      client.sdk.execute("release-command-context", {
+        leaseId: context.leaseId,
       })
-      .then(async (value) => {
-        const context = parseCommandResult("resource-command-context", value);
-        await runBoundCommand(args.slice(separator + 1), context, () =>
-          client.execute("release-command-context", {
-            leaseId: context.leaseId,
-          })
-        );
-        return "";
-      });
+    );
+    return "";
   }
   if (command === "execute" && action) {
-    return client.execute(action, JSON.parse(option(args, "--input") ?? "{}"));
+    if (!isBranchBaseCommandName(action)) {
+      throw new Error(`Unknown command: ${action}`);
+    }
+    const input = parseCommandInput(
+      action,
+      JSON.parse(option(args, "--input") ?? "{}")
+    );
+    return client.sdk.execute(action, input);
   }
-  if (command === "logs") {
-    // oxlint-disable-next-line no-use-before-define -- Helper is colocated with command handling.
-    return runLogs(args, client, cwd);
-  }
-  throw new Error(CLI_HELP);
-};
-
-const runLogs = async (
-  args: readonly string[],
-  client: DaemonClient,
-  cwd: string
-): Promise<unknown> => {
-  const worktreeId = option(args, "--worktree");
-  const appGroupName = option(args, "--group");
-  if (!worktreeId || !appGroupName) {
-    throw new Error("Logs require --worktree ID and --group ID");
-  }
-  const result = await client.query("/api/logs", {
-    appGroupName,
-    repoPath: pathModule.resolve(cwd, option(args, "--repo") ?? "."),
-    worktreeId,
-  });
-  if (
-    !args.includes("--json") &&
-    result &&
-    typeof result === "object" &&
-    "lines" in result &&
-    Array.isArray(result.lines)
-  ) {
-    return result.lines.join("\n");
+  const route =
+    command === "project" && action === "inspect"
+      ? ["project", "status", ...args.slice(2)]
+      : args;
+  const result =
+    (await runNamed(route, client.sdk, cwd)) ??
+    (await runMachines(route, client.sdk));
+  if (result === undefined) {
+    throw new Error(CLI_HELP);
   }
   return result;
 };

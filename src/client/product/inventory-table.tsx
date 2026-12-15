@@ -21,6 +21,7 @@ import {
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 
+import type { LastActivity } from "../../project/catalog-contract";
 import type { DiskUsage } from "../../project/disk-usage-contract";
 import { Button } from "../components/ui/button";
 import {
@@ -41,8 +42,14 @@ import {
   TableHeader,
   TableRow,
 } from "../components/ui/table";
-import { useActivity } from "./data";
-import { diskSummary, lastActivity } from "./inventory-metrics";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "../components/ui/tooltip";
+import { useLastActivity } from "./data";
+import { diskSummary } from "./inventory-metrics";
+import { useRepositoryDisk } from "./repository-disk";
 import { formatBytes } from "./resource-format";
 
 export interface InventoryItem {
@@ -53,6 +60,7 @@ export interface InventoryItem {
   statusCell: ReactNode;
   actions: ReactNode;
   disk?: DiskUsage;
+  diskWorktrees?: string[];
   usage?: { cpuPercent: number; memoryBytes: number } | null;
   tasks?: number;
   details?: ReactNode;
@@ -64,7 +72,11 @@ export interface InventoryItem {
   started?: string;
 }
 
-type Item = InventoryItem & { activity?: number };
+type Item = InventoryItem & {
+  activity?: LastActivity;
+  activityPending?: boolean;
+  activityError?: boolean;
+};
 type Column = ColumnDef<Item> & { id: string; header: string };
 
 const dateLabel = (time?: number) => {
@@ -81,6 +93,75 @@ const dateLabel = (time?: number) => {
         month: "short",
       })}
     </time>
+  );
+};
+
+const relative = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
+const ago = (at: number) => {
+  const seconds = (at - Date.now()) / 1000;
+  const units = [
+    ["day", 86_400],
+    ["hour", 3600],
+    ["minute", 60],
+  ] as const;
+  for (const [unit, scale] of units) {
+    if (Math.abs(seconds) >= scale) {
+      return relative.format(Math.trunc(seconds / scale), unit);
+    }
+  }
+  return relative.format(0, "second");
+};
+
+const ActivityCell = ({ item }: { item: Item }) => {
+  const entry = item.activity;
+  if (!entry) {
+    if (item.activityError) {
+      return <span title="Could not load activity">Unavailable</span>;
+    }
+    return item.activityPending ? (
+      <span className="product-muted" aria-label="Checking activity">
+        …
+      </span>
+    ) : (
+      <span title="No activity found">—</span>
+    );
+  }
+  const date = new Date(entry.at);
+  const when = date.toLocaleString();
+  const description = [entry.message, ago(date.getTime())].join(" · ");
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Button
+            type="button"
+            variant="link"
+            size="sm"
+            className="h-auto cursor-help px-0 font-normal text-inherit focus-visible:underline"
+            aria-label={[description, entry.worktreeName, when]
+              .filter(Boolean)
+              .join(" · ")}
+          />
+        }
+      >
+        <time dateTime={entry.at}>
+          {date.toLocaleString(undefined, {
+            day: "numeric",
+            hour: "2-digit",
+            minute: "2-digit",
+            month: "short",
+          })}
+        </time>
+      </TooltipTrigger>
+      <TooltipContent className="flex-col items-start gap-1 p-2.5">
+        <span className="font-medium [overflow-wrap:anywhere]">
+          {description}
+        </span>
+        <span className="[overflow-wrap:anywhere] opacity-80">
+          {[entry.worktreeName, when].filter(Boolean).join(" · ")}
+        </span>
+      </TooltipContent>
+    </Tooltip>
   );
 };
 
@@ -164,8 +245,9 @@ const optionalMetrics: Column[] = [
     sortDescFirst: true,
   },
   {
-    accessorKey: "activity",
-    cell: ({ row }) => dateLabel(row.original.activity),
+    accessorFn: (item) =>
+      item.activity ? Date.parse(item.activity.at) : undefined,
+    cell: ({ row }) => <ActivityCell item={row.original} />,
     header: "Last activity",
     id: "activity",
     sortDescFirst: true,
@@ -233,10 +315,15 @@ const defaults: VisibilityState = {
   tasks: false,
 };
 
-const readVisibility = (key: string, columns: Column[]) => {
-  const result = { ...defaults };
+const repositoryDefaults: VisibilityState = { ...defaults, disk: false };
+const readVisibility = (
+  key: string,
+  columns: Column[],
+  initial: VisibilityState
+) => {
+  const result = { ...initial };
   try {
-    const saved = JSON.parse(localStorage.getItem(key) ?? "null");
+    const saved = JSON.parse(window.localStorage.getItem(key) ?? "null");
     for (const column of columns) {
       if (
         column.enableHiding !== false &&
@@ -428,31 +515,49 @@ export const InventoryTable = ({
   const name = repoPath ? "Worktrees" : "Repositories";
   const key = `branchbase:columns:${name}:v1`;
   const columns = repoPath ? worktreeColumns : repositoryColumns;
+  const initial = repoPath ? defaults : repositoryDefaults;
   const [columnVisibility, setColumnVisibility] = useState(() =>
-    readVisibility(key, columns)
+    readVisibility(key, columns, initial)
   );
   const [sorting, setSorting] = useState<SortingState>([]);
   useEffect(() => {
     try {
-      localStorage.setItem(key, JSON.stringify(columnVisibility));
+      window.localStorage.setItem(key, JSON.stringify(columnVisibility));
     } catch {
       // Keep the in-memory selection for this session.
     }
   }, [key, columnVisibility]);
-  const activity = useActivity(repoPath, columnVisibility.activity);
-  const times = lastActivity(activity.data ?? [], repoPath);
+  const activity = useLastActivity(
+    repoPath,
+    columnVisibility.activity === true
+  );
+  const times = new Map(
+    activity.data?.items.map((item) => [
+      repoPath ? item.worktreeId : item.repoPath,
+      item,
+    ])
+  );
+  const showDisk = columnVisibility.disk !== false;
+  const sizes = useRepositoryDisk(!repoPath && showDisk ? rows : []);
+  const visibleRows = rows.map((item, index) => ({
+    ...item,
+    activity: times.get(item.id),
+    activityError: activity.isError,
+    activityPending: activity.isPending || activity.data?.pending,
+    disk: showDisk ? (sizes[index] ?? item.disk) : undefined,
+  }));
   // oxlint-disable-next-line react/incompatible-library -- TanStack v8 mutates the table instance. Read its current state on every render.
   const table = useReactTable<Item>({
     autoResetAll: false,
     columns,
-    data: rows.map((item) => ({ ...item, activity: times.get(item.id) })),
+    data: visibleRows,
     defaultColumn: { sortUndefined: "last" },
     enableMultiSort: false,
     getCoreRowModel: getCoreRowModel(),
     getRowCanExpand: (row) => Boolean(row.original.details),
     getRowId: (item) => item.id,
     getSortedRowModel: getSortedRowModel(),
-    initialState: { columnVisibility: defaults },
+    initialState: { columnVisibility: initial },
     onColumnVisibilityChange: setColumnVisibility,
     onSortingChange: setSorting,
     state: { columnVisibility, sorting },
@@ -510,7 +615,7 @@ export const InventoryTable = ({
               </TableBody>
             ))}
           </Table>
-          <InventoryFooter rows={rows} repoPath={repoPath} />
+          <InventoryFooter rows={visibleRows} repoPath={repoPath} />
         </>
       ) : (
         empty

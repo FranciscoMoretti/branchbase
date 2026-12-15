@@ -49,6 +49,11 @@ export const reconnectingTerminal =
         size = { cols, rows };
         current?.resize(cols, rows);
       },
-      write: (text) => current?.write(text),
+      write: (text) => {
+        if (!current || abort.signal.aborted) {
+          throw new Error("Terminal disconnected. Input was not sent.");
+        }
+        current.write(text);
+      },
     };
   };

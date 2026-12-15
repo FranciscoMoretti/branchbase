@@ -1,8 +1,5 @@
-import {
-  isBranchBaseCommandName,
-  parseCommandInput,
-  parseCommandResult,
-} from "../../application/command-contract";
+import { createBranchBase } from "../../sdk";
+import type { BranchBase } from "../../sdk";
 import {
   readRuntimeIdentity,
   RUNTIME_HEADER,
@@ -14,6 +11,7 @@ import type { RuntimeIdentity } from "../host/runtime-identity";
 
 export class DaemonClient {
   private readonly origin: string;
+  readonly sdk: BranchBase;
   private readonly runtime: RuntimeIdentity;
   private readonly transport: (
     url: URL,
@@ -28,6 +26,23 @@ export class DaemonClient {
     this.origin = origin;
     this.transport = transport;
     this.runtime = runtime;
+    this.sdk = createBranchBase({
+      cacheSession: false,
+      transport: async (path, init) => {
+        // Queries and the session handshake verify the live process. The versioned
+        // URL also pins subsequent writes to the same build.
+        if (init.method !== "POST") {
+          await this.verifyRuntime();
+        }
+        const url = this.applicationUrl(path);
+        const headers = new Headers(init.headers);
+        headers.set(RUNTIME_HEADER, this.runtime.buildId);
+        if (init.method === "POST") {
+          headers.set("origin", url.origin);
+        }
+        return this.transport(url, { ...init, headers, redirect: "error" });
+      },
+    });
   }
 
   async verifyRuntime(expectedPid?: number): Promise<void> {
@@ -68,51 +83,6 @@ export class DaemonClient {
         )
       );
     }
-  }
-
-  async query(
-    path: string,
-    parameters: Record<string, string> = {}
-  ): Promise<unknown> {
-    await this.verifyRuntime();
-    const url = this.applicationUrl(path);
-    url.search = new URLSearchParams(parameters).toString();
-    return DaemonClient.read(
-      await this.transport(url, {
-        headers: { [RUNTIME_HEADER]: this.runtime.buildId },
-        signal: AbortSignal.timeout(15_000),
-      })
-    );
-  }
-
-  async execute(command: string, input: unknown): Promise<unknown> {
-    if (!isBranchBaseCommandName(command)) {
-      throw new Error(`Unknown command: ${command}`);
-    }
-    const parsed = parseCommandInput(command, input);
-    const session = await this.query("/api/session");
-    if (
-      !session ||
-      typeof session !== "object" ||
-      !("token" in session) ||
-      typeof session.token !== "string"
-    ) {
-      throw new Error("Invalid daemon session");
-    }
-    // A command may outlive a transport connection. Never automatically replay it.
-    const response = await this.transport(
-      this.applicationUrl(`/api/commands/${command}`),
-      {
-        body: JSON.stringify(parsed),
-        headers: {
-          [RUNTIME_HEADER]: this.runtime.buildId,
-          "content-type": "application/json",
-          "x-branchbase-token": session.token,
-        },
-        method: "POST",
-      }
-    );
-    return parseCommandResult(command, await DaemonClient.read(response));
   }
 
   private applicationUrl(path: string): URL {

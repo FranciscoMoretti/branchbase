@@ -418,7 +418,7 @@ it("limits machine operations to a token-bearing request from the correct dashbo
       });
     const ok = await post({ origin, "x-branchbase-token": token });
     expect(ok.status).toBe(200);
-    expect(await ok.json()).toEqual({ machines: [] });
+    expect(await ok.json()).toEqual({ machines: [], terminals: [] });
     const blocked = await Promise.all([
       post({ origin }),
       post({ "x-branchbase-token": token }),

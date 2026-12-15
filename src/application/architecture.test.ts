@@ -88,7 +88,7 @@ describe("architecture boundaries", () => {
       sourceFiles(path.join(sourceRoot, root)).flatMap((file) =>
         imports(file)
           .filter((specifier) =>
-            /(?:^|\/)(?:application|cli|http|client|daemon)(?:\/|$)/u.test(
+            /(?:^|\/)(?:application|cli|http|client|daemon|sdk)(?:\/|$)/u.test(
               specifier
             )
           )
@@ -101,13 +101,13 @@ describe("architecture boundaries", () => {
     expect(violations).toEqual([]);
   });
 
-  test("application modules do not depend on client, daemon, CLI, or HTTP", () => {
+  test("application modules do not depend on the SDK, client, daemon, CLI or HTTP", () => {
     const violations = sourceFiles(
       path.join(sourceRoot, "application")
     ).flatMap((file) =>
       imports(file)
         .filter((specifier) =>
-          /(?:^|\/)(?:client|daemon|cli|http)(?:\/|$)/u.test(specifier)
+          /(?:^|\/)(?:sdk|client|daemon|cli|http)(?:\/|$)/u.test(specifier)
         )
         .map(
           (specifier) => `${path.relative(sourceRoot, file)} -> ${specifier}`
@@ -141,4 +141,34 @@ describe("architecture boundaries", () => {
 
     expect(violations).toEqual([]);
   });
+});
+
+test("dashboard and CLI reach product endpoints only through the SDK", () => {
+  for (const surface of ["client", "adapters/cli"]) {
+    for (const file of sourceFiles(path.join(sourceRoot, surface))) {
+      const source = readFileSync(file, "utf-8");
+      const transport =
+        file === path.join(sourceRoot, "adapters/cli/client.ts");
+      expect(source, file).not.toMatch(
+        transport ? /\/api\/(?!health\b|["'\s])/u : /\/api\/|\bfetch\s*\(/u
+      );
+      expect(
+        relativeImports(file).filter(
+          (target) =>
+            target.includes("/adapters/http/") ||
+            target.includes("/application/workspace-controller") ||
+            (surface === "client" && target.includes("/adapters/host/"))
+        )
+      ).toEqual([]);
+    }
+  }
+});
+test("the shared SDK is independent of host and UI adapters", () => {
+  for (const file of sourceFiles(path.join(sourceRoot, "sdk"))) {
+    expect(
+      imports(file).filter((name) =>
+        /^(?:node:|bun:|react|@tanstack)|\/(?:client|adapters)\//u.test(name)
+      )
+    ).toEqual([]);
+  }
 });

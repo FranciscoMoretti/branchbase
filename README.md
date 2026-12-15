@@ -85,7 +85,7 @@ Starting the daemon does not open a browser. The CLI and dashboard share the sam
 bun scripts/daemon.ts daemon start
 bun scripts/daemon.ts project list --json
 bun scripts/daemon.ts project status --repo /path/to/repository --json
-bun scripts/daemon.ts execute start-apps --input '{"repoPath":"/path/to/repository","worktreeId":"WORKTREE_ID","appGroupName":"APP_GROUP_ID"}'
+bun scripts/daemon.ts app start --repo /path/to/repository --worktree WORKTREE_ID --group APP_GROUP_ID
 bun scripts/daemon.ts logs --repo /path/to/repository --worktree WORKTREE_ID --group APP_GROUP_ID
 bun scripts/daemon.ts dashboard --repo /path/to/repository
 ```
@@ -94,7 +94,40 @@ bun scripts/daemon.ts dashboard --repo /path/to/repository
 
 After upgrading or switching installations, daemon startup, status, dashboard opening, and CLI requests check the running daemon's build identity. The identity includes the canonical installation path and installed source/assets, so different builds of the same version are detected. A mismatch (including an older daemon without build identity support) exits with a restart instruction before sending application requests. Run `bbase daemon stop`, wait for the old daemon to exit, then `bbase daemon start` using the intended installation. For a source checkout, use `bun scripts/daemon.ts` in place of `bbase`. Build checks never stop the daemon or managed apps automatically, and `stop` remains available across build mismatches.
 
-See [Architecture](docs/architecture.md) for module ownership and dependency rules.
+### Shared TypeScript SDK
+
+The dashboard and CLI use `branchbase/sdk`. In a browser served by the BranchBase daemon, requests use the current origin.
+
+```ts
+import { createBranchBase } from "branchbase/sdk";
+
+const bb = createBranchBase();
+const projects = await bb.query("projects", {});
+const status = await bb.query("project-status", {
+  repoPath: "/path/to/repository",
+});
+const { machines } = await bb.remote({ action: "list" });
+```
+
+Outside the browser, supply a `transport(path, init)` that returns a `Promise<Response>`. The bundled CLI supplies a transport that verifies the daemon build. See [Architecture](docs/architecture.md) for the registry, CLI routes and parity tests.
+
+## Interactive terminals
+
+Open **Machines → Terminal** on a worktree, or choose **Terminal** in a local app group's **Logs** tab. Type directly at the prompt. The local shell starts in the selected checkout and closes with its window. A remote shell runs in tmux and survives detaching. Managed app logs remain read-only.
+
+```sh
+branchbase terminal --repo /absolute/path/to/project
+branchbase terminal --machine cloud-pc --path /home/alex/atlas
+```
+
+To send one line to an already open BranchBase terminal, choose **Machines → Open terminals** or use a second CLI. Match the ID shown in the terminal before sending.
+
+```sh
+branchbase terminal list
+branchbase terminal send TERMINAL_ID -- 'git status --short'
+```
+
+Sending appends Enter to the current input, including any text already at the prompt. Check whether a shell, Claude Code, or another program is listening. Keep secrets out of command arguments. Press **Ctrl+]** to close a CLI shell or detach from SSH. Run `branchbase terminal --help` for more targets.
 
 ## Remote machines
 
@@ -158,11 +191,19 @@ Development-folder scans run every 30 seconds while the dashboard is active; **D
 
 **Configure app groups** creates a reviewed starter configuration. Command approval remains a separate step before Start or Setup can execute anything.
 
+## Last activity
+
+In **Repositories** or **Worktrees**, choose **Display → Last activity**. Sort by the column or hover over a timestamp to see the reason, branch and precise time. Keyboard users can focus the timestamp. A dash means no signal is available.
+
+The latest signal wins. BranchBase compares its recorded events, the commit time of each worktree's HEAD, modified times of existing uncommitted files (including staged and untracked files), Codex task updates and local Claude Code session activity. Ignored build output, deleted files and symlinks are excluded from file checks. Agent activity does not establish who changed a file.
+
+Run `bbase last-activity` for saved repositories or `bbase last-activity --repo .` for worktrees. The Activity page and `bbase activity` still show the recorded BranchBase history. Only the optional column and the new query request additional signals.
+
 ## Disk, RAM, and CPU
 
-Repository cards and repository headers show **Disk** as the sum of their worktree folder sizes. Each worktree row shows its own **Disk** usage alongside its existing status and actions. **RAM** and **CPU** remain separate, explicitly labeled process metrics. Measurements appear automatically, including for repositories without `.branchbase.json`.
+In **Repositories**, enable **Display → Disk usage** to measure the repositories matching the current filters. The column and footer total are hidden by default. Your browser remembers the setting. For a single size, open **Repository details** or run `bbase project disk --repo .`. The total includes all worktree folders, even for repositories without `.branchbase.json`. Opening a repository still measures its worktrees automatically.
 
-Disk scans run in the background, with at most two folders measured at once and a 30-second limit per folder. At most 64 scans wait in the queue; queued scans expire after 30 seconds without a status read, and the cache retains at most 512 folders. Cached values refresh every five minutes while viewed. Initial and partial measurements are labeled rather than presented as complete totals.
+Disk scans run in the background, with at most two folders measured at once and a 30-second limit per folder. At most 64 scans wait in the queue; queued scans expire after 30 seconds without a status read, and the cache retains at most 512 folders. The daemon saves up to 512 recent measurements in `disk-usage.json` in its own state directory. It checks folder identity before reusing a saved size. After a restart, sizes under five minutes old are immediately available. Older sizes appear as updating while a fresh scan runs. Values refresh every five minutes while viewed. Turning the column off stops new requests. Scans already submitted may finish and populate the cache. Initial and partial measurements are labeled rather than presented as complete totals.
 
 Sizes include dependencies, build output, and ignored files inside each folder. Symlinks and mounted filesystems are not traversed. External caches and container volumes outside the folders are excluded. The primary folder includes shared Git data. Project totals sum folder estimates; shared files or nested worktrees may be counted more than once, and filesystem storage sharing means measured size is not guaranteed space reclaimed.
 

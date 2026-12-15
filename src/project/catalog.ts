@@ -114,8 +114,38 @@ export class ProductStore {
     state.folders = state.folders.filter((folder) => folder.path !== path);
     this.write(state);
   }
-  observeDetected(observation: RepositoryObservation) {
+  observeMany(
+    results: {
+      workspace: WorkspaceSnapshot | null;
+      observation: RepositoryObservation | null;
+    }[]
+  ) {
     const state = this.read();
+    let changed = false;
+    for (const { workspace, observation } of results) {
+      if (workspace && ProductStore.updateWorkspace(state, workspace)) {
+        changed = true;
+      }
+      if (
+        observation &&
+        !observation.warning &&
+        ProductStore.updateDetected(state, observation)
+      ) {
+        changed = true;
+      }
+    }
+    if (changed) {
+      this.write(state);
+    }
+  }
+
+  observeDetected(observation: RepositoryObservation) {
+    this.observeMany([{ observation, workspace: null }]);
+  }
+  private static updateDetected(
+    state: z.infer<typeof StoreSchema>,
+    observation: RepositoryObservation
+  ): boolean {
     const startChanged = rememberLatestStart(
       state,
       observation.repoPath,
@@ -133,7 +163,7 @@ export class ProductStore {
       }
     }
     if (!startChanged && JSON.stringify(previous) === JSON.stringify(current)) {
-      return;
+      return false;
     }
     if (previous) {
       for (const key of new Set([
@@ -167,7 +197,7 @@ export class ProductStore {
     }
     state.detected[observation.repoPath] = current;
     state.events = state.events.slice(-2000);
-    this.write(state);
+    return true;
   }
   events(repoPath?: string): ActivityEvent[] {
     return this.read()
@@ -185,7 +215,12 @@ export class ProductStore {
     this.write(state);
   }
   observe(workspace: WorkspaceSnapshot): void {
-    const state = this.read();
+    this.observeMany([{ observation: null, workspace }]);
+  }
+  private static updateWorkspace(
+    state: z.infer<typeof StoreSchema>,
+    workspace: WorkspaceSnapshot
+  ): boolean {
     const startChanged = rememberLatestStart(
       state,
       workspace.repoPath,
@@ -220,7 +255,7 @@ export class ProductStore {
       }
     }
     if (!startChanged && JSON.stringify(previous) === JSON.stringify(current)) {
-      return;
+      return false;
     }
     state.observations[workspace.repoPath] = current;
     state.events.push(
@@ -231,6 +266,6 @@ export class ProductStore {
       }))
     );
     state.events = state.events.slice(-2000);
-    this.write(state);
+    return true;
   }
 }

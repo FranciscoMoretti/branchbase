@@ -1,6 +1,6 @@
 import pathModule from "node:path";
 
-import { git, resolveWorktrees } from "../adapters/git/project-worktrees";
+import { discoverProjectWorktrees } from "../adapters/git/project-worktrees";
 import { inspectListeningPorts } from "../adapters/host/ports";
 import {
   appGroupInstanceProcessId,
@@ -104,10 +104,9 @@ const statusPorts = (hasRuns: boolean, hasAssignments: boolean) => {
 
 export const readConfiguredStatus = (
   repoPath: string,
-  { state, appGroups: lifecycle, processes }: StatusDependencies
+  { state, appGroups: lifecycle, processes }: StatusDependencies,
+  discovered = discoverProjectWorktrees(repoPath)
 ): WorkspaceSnapshot => {
-  const selectedRoot = git(repoPath, ["rev-parse", "--show-toplevel"]);
-  const discovered = resolveWorktrees(selectedRoot);
   if (discovered.length === 0) {
     throw new Error("No Git worktrees were discovered");
   }

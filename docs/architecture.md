@@ -5,6 +5,8 @@ BranchBase is one modular application with two interaction clients. CLI-only use
 ```text
 client/ (dashboard)    adapters/cli/
           \           /
+              sdk/
+                |
           adapters/http/
                  |
            application/
@@ -21,7 +23,8 @@ daemon/ composes the production dependencies and writer lease
 
 | Module | Responsibility |
 | --- | --- |
-| `application` | Command contracts, use-case ordering, explicit refresh/reconciliation, and the `WorkspaceController` facade. |
+| `sdk` | Browser-safe client for queries, commands, remote actions and streaming terminal sessions. |
+| `application` | Operation contracts, use-case ordering, explicit refresh/reconciliation, and the `WorkspaceController` facade. |
 | `project` | Discovery, catalog metadata, and shared Project status. The configured worktree contract is a detail of that status, not another source of truth. |
 | `configuration` | Checked-in configuration resolution, validation, initialization, and fingerprint approval policy. A selected source and its validity are separate facts. |
 | `app-group` | Lifecycle serialization, instance/endpoint assignments, readiness, and canonical status rules. |
@@ -29,6 +32,23 @@ daemon/ composes the production dependencies and writer lease
 | `codex` | Optional task integration and bounded activity/context metadata. |
 | `adapters` | Git, macOS/process inspection, routing, atomic storage, HTTP, and CLI mechanics. |
 | `daemon` | Production composition and the process-lifetime single-writer lease. |
+
+## Adding a product operation
+
+Both the dashboard and the CLI call `createBranchBase()` from `branchbase/sdk`. The dashboard uses same-origin HTTP. The CLI supplies the daemon transport that checks the installation and build identity. The daemon owns the operation and its approval policy. Neither client needs to launch the other.
+
+1. Define input and result schemas in the [operation registry](../src/application/operations.ts) or its command and remote contracts. Keep policy in the application and controller modules.
+2. Connect the daemon handler and expose a named [CLI route](../src/adapters/cli/routes.ts). The named command parser derives flags from the input schema. Remote actions with custom arguments also need a handler.
+3. Call the SDK from the dashboard. Use `query` for reads, `execute` for commands, `remote` for machine actions and `terminal` for a live attachment. The SDK keeps the terminal channel private, serializes writes and reports stream failures through `read()`. Always close an attachment when finished.
+4. Exercise both clients. The [route tests](../src/adapters/cli/parity.test.ts) compare registered operations with CLI help and routing. The [dependency tests](../src/application/architecture.test.ts) check for direct endpoint calls in either client. Both run under `bun test`.
+
+Daemon health checks, session negotiation and inbound hooks are transport details. The CLI owns its terminal display and the browser owns its view state.
+
+## Repository performance
+
+A catalog refresh reads Git with up to six concurrent processes. Folder discovery, reconciliation, configuration and observation share the resulting worktree list for each repository. The controller batches activity updates after collecting the rows. The next poll and individual operations read Git again.
+
+The dashboard requests `projects` with `disk: "skip"`. Display and Repository details request `project-disk` for the relevant repositories. The daemon resolves scan targets from Git and keeps a bounded history of completed sizes in its own state directory. A cache entry can provide a display value only after its directory identity matches. A stale value remains marked as pending until a new scan completes.
 
 ## Rules that matter
 

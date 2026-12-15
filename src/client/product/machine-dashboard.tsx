@@ -29,6 +29,7 @@ import { useProjects } from "./data";
 import { machineInventory } from "./machine-inventory";
 import type { MachineRow } from "./machine-inventory";
 import type { ConsoleTarget } from "./remote-terminal";
+import { WorktreeTerminal } from "./worktree-terminal";
 
 const direction = (sort: false | "asc" | "desc") => {
   if (!sort) {
@@ -99,6 +100,9 @@ const Actions = ({
         >
           Inspect
         </Button>
+      )}
+      {tree.localTarget && (
+        <WorktreeTerminal {...tree.localTarget} branch={tree.branch} />
       )}
       {remote?.snapshot?.tmux && (
         <Button

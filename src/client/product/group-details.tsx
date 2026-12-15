@@ -57,6 +57,7 @@ import {
   groupRuntimeReasons,
 } from "./runtime-summary";
 import { alternativePortProfiles } from "./worktree-endpoint-profile";
+import { WorktreeTerminal } from "./worktree-terminal";
 
 const RunContext = ({
   group,
@@ -388,6 +389,11 @@ export const GroupDetails = ({
               />
               Follow
             </label>
+            <WorktreeTerminal
+              repoPath={repoPath}
+              worktreeId={worktree.id}
+              branch={worktree.branch}
+            />
             <CopyButton label="Copy logs" value={filtered.join("\n")} />
             <Button
               disabled={!filtered.length}

@@ -1,6 +1,6 @@
 import path from "node:path";
 
-import { git, resolveWorktrees } from "../adapters/git/project-worktrees";
+import { discoverProjectWorktrees } from "../adapters/git/project-worktrees";
 import { inspectListeningPorts } from "../adapters/host/ports";
 import { resolveProjectConfiguration } from "../configuration/resolution";
 import { readConfiguredStatus } from "./configured-status";
@@ -69,11 +69,9 @@ export const readProjectStatus = (
   dependencies: StatusDependencies & {
     observe: (path: string) => Observation;
     inspectPorts?: typeof inspectListeningPorts;
-  }
+  },
+  discovered = discoverProjectWorktrees(repoPath)
 ): ProjectStatus => {
-  const discovered = resolveWorktrees(
-    git(repoPath, ["rev-parse", "--show-toplevel"])
-  );
   const root = discovered[0]?.path;
   if (!root) {
     throw new Error("No Git worktrees were discovered");
@@ -106,7 +104,7 @@ export const readProjectStatus = (
   let workspace: WorkspaceSnapshot | null = null;
   if (configurationReady) {
     try {
-      workspace = readConfiguredStatus(root, dependencies);
+      workspace = readConfiguredStatus(root, dependencies, discovered);
     } catch (error) {
       report("runtime", error);
     }

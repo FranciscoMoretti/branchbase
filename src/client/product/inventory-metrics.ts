@@ -1,4 +1,3 @@
-import type { ActivityEvent } from "../../project/catalog-contract";
 import type { Observation } from "../../project/discovery-contract";
 import type { DiskUsage } from "../../project/disk-usage-contract";
 import type { WorktreeSnapshot } from "../../project/worktree-status-contract";
@@ -38,21 +37,6 @@ export const worktreeUsage = (
     total.memoryBytes += usage.memoryBytes;
   }
   return total;
-};
-
-export const lastActivity = (events: ActivityEvent[], repoPath?: string) => {
-  const times = new Map<string, number>();
-  for (const event of events) {
-    if (repoPath && event.repoPath !== repoPath) {
-      continue;
-    }
-    const key = repoPath ? event.worktreeId : event.repoPath;
-    const time = Date.parse(event.at);
-    if (key && time > (times.get(key) ?? 0)) {
-      times.set(key, time);
-    }
-  }
-  return times;
 };
 
 export const diskSummary = (rows: { disk?: DiskUsage }[]) => {

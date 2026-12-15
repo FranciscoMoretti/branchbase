@@ -1,6 +1,6 @@
 {
   "name": "branchbase",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "A local control plane for running apps across Git worktrees.",
   "keywords": [
     "branchbase",
@@ -38,7 +38,8 @@
   ],
   "type": "module",
   "exports": {
-    "./config": "./src/configuration/public.ts"
+    "./config": "./src/configuration/public.ts",
+    "./sdk": "./src/sdk/index.ts"
   },
   "publishConfig": {
     "access": "public"

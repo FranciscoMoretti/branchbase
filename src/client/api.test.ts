@@ -1,11 +1,6 @@
 import { afterEach, describe, expect, expectTypeOf, it } from "bun:test";
 
-import {
-  fetchCodexIntegration,
-  getJson,
-  pickRepository,
-  runCommand,
-} from "./api";
+import { fetchCodexIntegration, sdk, pickRepository, runCommand } from "./api";
 
 const originalFetch = globalThis.fetch;
 
@@ -38,14 +33,14 @@ describe("request recovery", () => {
   it("normalizes transport failures and invalid responses", async () => {
     globalThis.fetch = ((_input: string | URL | Request) =>
       Promise.reject(new TypeError("Failed to fetch"))) as typeof fetch;
-    await expect(getJson("/api/projects")).rejects.toMatchObject({
+    await expect(sdk.query("projects", {})).rejects.toMatchObject({
       code: "CONNECTION_UNAVAILABLE",
     });
     globalThis.fetch = ((_input: string | URL | Request) =>
       Promise.resolve(
         new Response("<html>unavailable</html>", { status: 503 })
       )) as typeof fetch;
-    await expect(getJson("/api/projects")).rejects.toMatchObject({
+    await expect(sdk.query("projects", {})).rejects.toMatchObject({
       code: "INVALID_RESPONSE",
     });
   });
@@ -54,7 +49,7 @@ describe("request recovery", () => {
     timeout.name = "TimeoutError";
     globalThis.fetch = ((_input: string | URL | Request) =>
       Promise.reject(timeout)) as typeof fetch;
-    await expect(getJson("/api/projects")).rejects.toMatchObject({
+    await expect(sdk.query("projects", {})).rejects.toMatchObject({
       code: "REQUEST_TIMEOUT",
     });
 
@@ -62,7 +57,7 @@ describe("request recovery", () => {
     abort.name = "AbortError";
     globalThis.fetch = ((_input: string | URL | Request) =>
       Promise.reject(abort)) as typeof fetch;
-    await expect(getJson("/api/projects")).rejects.toMatchObject({
+    await expect(sdk.query("projects", {})).rejects.toMatchObject({
       name: "AbortError",
     });
   });

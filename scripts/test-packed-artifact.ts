@@ -137,6 +137,14 @@ try {
   run("bun", ["add", "--ignore-scripts", tarballPath], {
     cwd: installDirectory,
   });
+  run(
+    "bun",
+    [
+      "-e",
+      'import {createBranchBase, operations} from "branchbase/sdk"; if (!operations.queries.projects || typeof createBranchBase().terminal !== "function") process.exit(1);',
+    ],
+    { cwd: installDirectory }
+  );
   cliPath = pathModule.join(
     installDirectory,
     "node_modules",

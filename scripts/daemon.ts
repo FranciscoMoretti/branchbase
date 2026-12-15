@@ -203,7 +203,16 @@ try {
       await runCli(
         cliArgs,
         new DaemonClient(
-          command && command !== "help" && command !== "--help" ? origin() : "",
+          command &&
+            command !== "help" &&
+            !cliArgs
+              .slice(
+                0,
+                cliArgs.includes("--") ? cliArgs.indexOf("--") : cliArgs.length
+              )
+              .includes("--help")
+            ? origin()
+            : "",
           fetch,
           runtime
         ),
